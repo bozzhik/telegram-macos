@@ -8,6 +8,7 @@ protocol ClientPeers: AnyObject {
     func members(_ id: PeerId, after offset: Int) -> Signal<[ClientMember]?, NoError>
     func add(_ person: PeerId, to peer: Peer) -> Signal<ClientMember?, ClientFailure>
     func change(_ action: ClientMemberAction, _ person: PeerId, in peer: Peer, rights: TelegramChatAdminRightsFlags) -> Signal<ClientMember?, ClientFailure>
+    func startSecretChat(_ person: PeerId) -> Signal<PeerId, CreateSecretChatError>
 }
 
 final class ClientEnginePeers: ClientPeers {
@@ -20,6 +21,8 @@ final class ClientEnginePeers: ClientPeers {
         if case .broadcast? = (peer as? TelegramChannel)?.info { return false }
         return true
     }
+
+    func startSecretChat(_ person: PeerId) -> Signal<PeerId, CreateSecretChatError> { peers.createSecretChat(peerId: person) }
 
     func search(_ text: String) -> Signal<[Peer], NoError> { engine.contacts.searchRemotePeers(query: text) |> map { ($0 + $1).map { $0.peer._asPeer() } } }
 

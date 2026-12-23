@@ -70,7 +70,7 @@ func infoCard() {
 
 on appear() { emit("more") }
 on open(id) {
-    if id == "add" { emit("add") } else if id == "link" {
+    if id == "add" { emit("add") } else if id == "key" { emit("action", "key") } else if id == "link" {
         emit("copy", management.link)
         copied = true
         after(2) { copied = false }
@@ -218,6 +218,9 @@ ScrollView {
                     } else if person.kind != "topic" {
                         HeaderButton(id: "message", title: person.kind == "channel" ? l10n("PeerInfo.Action.OpenChannel") : l10n("PeerInfo.Action.Message"), icon: "Icon_Profile_Message")
                     }
+                    if person.secret {
+                        HeaderButton(id: "secret", title: l10n("PeerInfo.Action.SecretChat"), icon: "Icon_Profile_SecretChat")
+                    }
                     HeaderButton(id: "mute", title: person.muted ? l10n("PeerInfo.Action.Unmute") : l10n("PeerInfo.Action.Mute"), icon: person.muted ? "Icon_Profile_Unmute" : "Icon_Profile_Mute")
                     if person.kind == "user" {
                         HeaderButton(id: "block", title: person.blocked ? l10n("PeerInfo.UnblockUser") : l10n("Chat.Context.BlockUser.OK"), icon: person.blocked ? "Icon_Profile_Unblock" : "Icon_Profile_Block", destructive: !person.blocked)
@@ -230,6 +233,11 @@ ScrollView {
                 VStack(spacing: 0) {
                     InfoCardRows(pressedValue: $pressedValue, data: infoCard(), rows: infoRows(infoCard()), agentIcons: [:])
                 }.frame(width: width()).background("card").cornerRadius(12).clip().id("info")
+            }
+            if person.key {
+                VStack(spacing: 0) {
+                    ActionRow(title: l10n("PeerInfo.EncryptionKey"), id: "key", color: "text")
+                }.frame(width: width()).background("card").cornerRadius(12).clip().margin(top: 20)
             }
             if count(tabs) > 0 {
                 GlassSegments(titles: map(tabs, id => ["id": id, "title": tabTitle(id)]), selected: selectedTab(), position: selectedTab(), tint: nil, alpha: 0.3)

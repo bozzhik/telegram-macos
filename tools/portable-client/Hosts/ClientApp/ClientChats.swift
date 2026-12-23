@@ -260,9 +260,14 @@ final class ClientChats {
             "id": .string("chat-\(id.toInt64())"), "kind": "chat", "peerId": .string(String(id.toInt64())), "avatar": peer.map { .string(avatars.name($0)) } ?? .string("avatar:" + title), "title": .string(title), "titleColor": "text",
             "typing": .string(typing), "badge": .string(badge), "label": .string(title), "tags": [], "timer": "", "topic": .string(topic), "topicIcon": "", "inset": 70, "canMove": false, "forum": .bool(ClientTopics.isListed(peer, nil)),
             "pinned": .bool(pinned), "muted": .bool(entry.isRemovedFromTotalUnreadCount), "failed": .bool(entry.hasFailed || message?.flags.contains(.Failed) == true), "online": .bool(online(entry.presence)),
-            "peerStatus": status(peer),
+            "peerStatus": status(peer), "secret": .bool(id.namespace == Namespaces.Peer.SecretChat),
         ]
         var row = labels.line(message, group: labels.isGroup(peer)).merging(fields) { $1 }
+        if let secret = labels.secret(entry.renderedPeer, isEmpty: message == nil) {
+            row["senderName"] = ""
+            row["text"] = [["text": .string(secret)]]
+            row["sending"] = nil
+        }
         if let draftText = ClientDraftSync.previewText(from: entry.embeddedInterfaceState) {
             row["senderName"] = ""
             row["text"] = .list(ClientDraftSync.chatListSpans(label: labels.text("ChatList.Draft"), draftText: draftText))

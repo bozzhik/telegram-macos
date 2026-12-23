@@ -535,6 +535,7 @@ final class ClientMain {
             if !editing { persistDraft() }
         case "forwardClosed": carry([])
         case "startBot": startBot()
+        case "chatDelete": if let peerId, header.isEnded { remove(peerId) }
         case "newest": history?.newest()
         case "keyboardToggle": keyboard?.toggle()
         case "chatInfo": if let place, !isScheduled { pages.profile(place.peerId, topic: place.threadId) }
@@ -662,7 +663,7 @@ extension ClientMain: ClientHistoryDelegate {
     private func showHeader() {
         guard let place else { return }
         app.show(["chat": ["title": .string(header.title), "status": .string(header.status), "connection": .string(header.connection), "typing": .string(header.typing), "writable": .bool(header.writable), "attachable": .bool(header.attachable), "muted": .bool(header.muted),
-                           "closed": .bool(header.isClosed), "scheduled": .bool(header.isScheduled), "hasScheduled": .bool(header.hasScheduled || !isScheduled && keepsPlans(place)), "start": .bool(offersStart), "forum": .string(place.threadId == nil || tabs != nil ? "" : String(place.peerId.toInt64()))]])
+                           "closed": .bool(header.isClosed), "scheduled": .bool(header.isScheduled), "hasScheduled": .bool(header.hasScheduled || !isScheduled && keepsPlans(place)), "waitsFor": .string(header.waitsFor), "ended": .bool(header.isEnded), "secret": .bool(header.isSecret), "empty": .bool(header.isEmpty), "start": .bool(offersStart), "forum": .string(place.threadId == nil || tabs != nil ? "" : String(place.peerId.toInt64()))]])
     }
 
     func history(_ history: ClientHistory, newest unread: Int?) {
@@ -878,7 +879,8 @@ extension ClientMain {
 
     private func chat(_ id: PeerId, _ done: @escaping (ChatFacts) -> Void) {
         let read: Signal<ChatFacts, NoError> = account.postbox.transaction { transaction -> ChatFacts in
-            let peer = transaction.getPeer(id), state = transaction.getCombinedPeerReadState(id), inclusion = transaction.getPeerChatListInclusion(id)
+            let stored = transaction.getPeer(id), secret = stored as? TelegramSecretChat, peer = secret.flatMap { transaction.getPeer($0.regularPeerId) } ?? stored
+            let state = transaction.getCombinedPeerReadState(id), inclusion = transaction.getPeerChatListInclusion(id)
             let settings = transaction.getPeerNotificationSettings(id: id) as? TelegramPeerNotificationSettings
             var pinned = false, archived = false
             if case let .ifHasMessagesOrOneOf(group, index, _) = inclusion { (pinned, archived) = (index != nil, group != .root) }
@@ -886,6 +888,7 @@ extension ClientMain {
             let timeout = (cached as? CachedUserData)?.autoremoveTimeout ?? (cached as? CachedGroupData)?.autoremoveTimeout ?? (cached as? CachedChannelData)?.autoremoveTimeout
             var timer: Int32?
             if case let .known(value)? = timeout { timer = value?.effectiveValue ?? 0 }
+            if let secret { timer = secret.embeddedState == .active ? secret.messageAutoremoveTimeout ?? 0 : nil }
             let isForum = ClientTopics.isListed(peer, cached)
             let unread = isForum ? transaction.getMessageHistoryThreadIndex(peerId: id, limit: 20).contains { $0.info.summary.totalUnreadCount > 0 } : state?.isUnread == true
             return ChatFacts(peer: peer, muted: settings?.isMuted ?? false, pinned: pinned, unread: unread, forum: isForum, archived: archived, timer: timer)
@@ -925,7 +928,7 @@ extension ClientMain {
             let own = peerId == self.account.peerId, kind = self.labels.kind(chat.peer), user = chat.peer as? TelegramUser
             var peer: [String: Value] = ["user": .bool(user != nil), "me": .bool(own), "bot": .bool(user?.botInfo != nil), "clearHistory": .bool(kind != "channel"), "kind": .string(kind)]
             if let timer = chat.timer, kind == "user" || (chat.peer as? TelegramChannel)?.hasPermission(.deleteAllMessages) == true || owned(chat.peer) {
-                peer["timer"] = ["selected": .int(Int(timer)), "values": .list([0, 86400, 604_800, 2_678_400].map { ["value": .int($0), "label": .string(self.labels.span(Int32($0)))] })]
+                peer["timer"] = ["selected": .int(Int(timer)), "values": .list((peerId.namespace == Namespaces.Peer.SecretChat ? [0] + ClientLabels.secretTimers : [0, 86400, 604_800, 2_678_400]).map { ["value": .int($0), "label": .string(self.labels.span(Int32($0)))] })]
             }
             let facts: [String: Value] = ["mode": "history", "locationPeer": true, "muted": own ? .null : .bool(chat.muted), "peer": .record(LoomRecord(peer))]
             self.app.choose(self.menus.items("chat.actions.menu", facts, supported: ["notifications", "timer", "clearHistory", "leave"])) { [weak self] in self?.perform($0, peerId, chat) }
@@ -953,15 +956,18 @@ extension ClientMain {
             let keys = ["user": "ChatList.Context.DeleteChat", "group": "ChatList.Context.DeleteAndExit", "supergroup": "ChatList.Context.LeaveGroup", "channel": "ChatList.Context.LeaveChannel"]
             let title = labels.text(keys[labels.kind(chat.peer)] ?? "ChatList.Context.DeleteChat")
             app.ask(ClientDialog(title: title, text: labels.title(chat.peer), ok: title, destructive: true)) { [weak self] in
-                guard let self, $0 == "ok" else { return }
-                let _ = self.engine.peers.removePeerChat(peerId: id, reportChatSpam: false).start()
-                self.attachments.clear(id)
-                self.pages.clear()
-                self.chats?.leave(id)
-                if self.peerId == id { self.close() }
+                if $0 == "ok" { self?.remove(id) }
             }
         default: break
         }
+    }
+
+    private func remove(_ id: PeerId) {
+        let _ = engine.peers.removePeerChat(peerId: id, reportChatSpam: false).start()
+        attachments.clear(id)
+        pages.clear()
+        chats?.leave(id)
+        if peerId == id { close() }
     }
 
     private func close() {

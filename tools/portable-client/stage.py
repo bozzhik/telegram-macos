@@ -111,6 +111,7 @@ DOCUMENTS = {
     "peer.info.rows": "packages/PeerInfoUI/Sources/PeerInfoUI/Loom",
     "app.peer_picker": "packages/FeatureScreensUI/Sources/FeatureScreensUI/Loom",
     **{f"auth.{step}": AUTH for step in "root loading qr phone code password email emailsetup word awaitingreset signup".split()},
+    **{name: "packages/PeerInfoUI/Sources/PeerInfoUI/Loom" for name in ("peerinfo.secretkey", "secretkey.identicon")},
     "peer.info.member-rows": "packages/PeerInfoUI/Sources/PeerInfoUI/Loom",
     "channel.admin.labels": "packages/FeatureScreensUI/Sources/FeatureScreensUI/Loom",
     **{name: "packages/ChannelSettingsUI/Sources/ChannelSettingsUI/Loom" for name in ("channel.visibility", "forum.topic")},

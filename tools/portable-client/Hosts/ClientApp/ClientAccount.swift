@@ -111,6 +111,7 @@ final class ClientAccount: LoomAppDataBackend {
         case .limits: return folders.limits
         case .settingsSidebar: return sidebar()
         case let .peer(id): return Int64(id).map { people([PeerId($0)]) |> map { $0.asList?.first ?? .null } }
+        case let .secretChat(id): return Int64(id).map { secretChat(PeerId($0)) }
         case .me, .profile, .chat, .usernames, .checkUsername, .checkPublicName, .visibility: return editing.read(fields)
         case .settingsDestination: return pages?.destination.get()
         case .location: return pages?.location.get()
@@ -278,7 +279,7 @@ final class ClientAccount: LoomAppDataBackend {
                 guard let peer = peerViewMainPeer(view) else { return nil }
                 let user = peer as? TelegramUser
                 let kind = user.map { $0.botInfo == nil ? "user" : "bot" } ?? (labels.isGroup(peer) ? "group" : peer is TelegramChannel ? "channel" : "user")
-                return ["id": .string(String(peer.id.toInt64())), "kind": .string(kind), "isSelf": .bool(peer.id == own), "presence": ["status": .string(labels.seen(view))], "title": .string(labels.person(peer)), "status": .string(labels.status(view)), "statusColor": "secondary", "username": .string(peer.addressName ?? ""),
+                return ["id": .string(String(peer.id.toInt64())), "kind": .string(kind), "isSelf": .bool(peer.id == own), "presence": ["status": .string(labels.seen(view))], "title": .string(labels.person(peer)), "firstName": .string(user?.firstName ?? ""), "lastName": .string(user?.lastName ?? ""), "phone": .string(user?.phone ?? ""), "status": .string(labels.status(view)), "statusColor": "secondary", "username": .string(peer.addressName ?? ""),
                         "avatar": .string(avatars.name(peer)), "verified": .bool(peer.isVerified), "premium": .bool(peer.isPremium), "scam": .bool(peer.isScam), "fake": .bool(peer.isFake),
                         "bot": .bool(user?.botInfo != nil), "user": .bool(user != nil), "group": .bool(labels.isGroup(peer)), "channel": .bool(peer is TelegramChannel && !labels.isGroup(peer))]
             })

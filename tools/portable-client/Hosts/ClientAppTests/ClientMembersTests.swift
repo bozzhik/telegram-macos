@@ -139,6 +139,8 @@ final class ClientMembersTests: SampleProfileTests {
         final class SlowPeers: ClientPeers {
             var answers: [(person: PeerId, subscriber: Subscriber<ClientMember?, ClientFailure>)] = [], ended: [PeerId] = []
 
+            func startSecretChat(_ person: PeerId) -> Signal<PeerId, CreateSecretChatError> { .never() }
+
             func search(_ text: String) -> Signal<[Peer], NoError> { .never() }
 
             func members(_ id: PeerId, after offset: Int) -> Signal<[ClientMember]?, NoError> { .single((2 ... 4).map { ClientMember(GroupParticipant.member(id: SamplePeers.id($0), invitedBy: id, invitedAt: 0, rank: nil)) }) }

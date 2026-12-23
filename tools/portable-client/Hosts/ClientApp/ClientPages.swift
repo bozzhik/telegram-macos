@@ -8,7 +8,7 @@ import TelegramCore
 
 final class ClientPages {
     private static let known: Set<String> = ["settings.privacy", "settings.privacy.selective", "settings.privacy.messages", "settings.autoremove", "settings.archive", "settings.sessions", "sessions.websites", "settings.blocked", "settings.notifications", "settings.reactionnotifications", "settings.notificationcategory",
-                                             "settings.notificationsound", "settings.litemode", "settings.language", "stickers.installed", "stickers.archived", "stickers.featured", "stickers.customEmoji", ClientFolderSettings.list]
+                                             "settings.notificationsound", "settings.litemode", "settings.language", "stickers.installed", "stickers.archived", "stickers.featured", "stickers.customEmoji", "peerinfo.secretkey", ClientFolderSettings.list]
     private static let sheets: [String: (button: String, destructive: Bool)] = ["contacts.add": ("Modal.Create", false), "sessions.session": ("Modal.OK", false), "settings.notificationexception": ("Modal.Done", false), "settings.privacy.payment": ("PrivacySettings.Desktop.Clear", true), "settings.privacy.messages.price": ("Modal.OK", false), "settings.logout": ("LogoutOptions.LogOut", true), "settings.about": ("", false)]
     private static let offered: [String: Set<String>] = [
         "settings.root": ["addAccount", "headerLogout"],
@@ -19,7 +19,7 @@ final class ClientPages {
 
     let destination = Promise<Value>(.null)
     let location = Promise<Value>([:])
-    private unowned let app: ClientApp
+    unowned let app: ClientApp
     let account: ClientAccount
     let labels: ClientLabels
     let avatars: ClientAvatars
@@ -207,8 +207,14 @@ final class ClientPages {
         case ("action", "mute"): let _ = engine.peers.togglePeerMuted(peerId: id, threadId: place.threadId).start()
         case ("action", "join"): let _ = engine.peers.joinChannel(peerId: id, hash: nil).start()
         case ("action", "leave"): leave(id)
+        case ("action", "secret"): startSecretChat(id)
+        case ("action", "key"): open("peerinfo.secretkey", ["peerId": .string(String(id.toInt64()))])
         case ("action", "block"):
-            let _ = (account.account.postbox.transaction { ($0.getPeerCachedData(peerId: id) as? CachedUserData)?.isBlocked == true } |> mapToSignal { engine.privacy.requestUpdatePeerIsBlocked(peerId: id, isBlocked: !$0) }).start()
+            let read = account.account.postbox.transaction { transaction in
+                let person = (transaction.getPeer(id) as? TelegramSecretChat)?.regularPeerId ?? id
+                return (person, (transaction.getPeerCachedData(peerId: person) as? CachedUserData)?.isBlocked == true)
+            }
+            let _ = (read |> mapToSignal { person, isBlocked in engine.privacy.requestUpdatePeerIsBlocked(peerId: person, isBlocked: !isBlocked) }).start()
         default: return stack.last?.facts?.handle(name, value, on: self) == true
         }
         return true

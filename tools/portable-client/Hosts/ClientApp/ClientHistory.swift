@@ -18,6 +18,9 @@ struct ClientChatHeader {
     var isSlow = false
     var muted = false
     var isClosed = false
+    var waitsFor = ""
+    var isEnded = false
+    var isSecret = false
     var isBot = false
     var isEmpty = false
     var topics: ClientTopicView?
@@ -176,6 +179,7 @@ final class ClientHistory {
             self?.header.status = labels.status(view)
             self?.header.writable = peerViewMainPeer(view).map { canSendMessagesToPeer(EnginePeer($0)) } ?? false
             self?.header.attachable = peerId.namespace != Namespaces.Peer.SecretChat
+            self?.header.enter(view.peers[peerId] as? TelegramSecretChat, with: labels.short(peerViewMainPeer(view)))
             self?.header.isBot = (peerViewMainPeer(view) as? TelegramUser)?.botInfo != nil
             self?.header.photosBanned = Self.isBanned(peerViewMainPeer(view), .banSendPhotos)
             self?.header.filesBanned = Self.isBanned(peerViewMainPeer(view), .banSendFiles)

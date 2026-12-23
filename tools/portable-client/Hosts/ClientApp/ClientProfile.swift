@@ -125,12 +125,14 @@ final class ClientProfile {
     private static func facts(_ view: PeerView, _ peer: Peer, account: PeerId, labels: ClientLabels, avatars: ClientAvatars) -> Value {
         let user = peer as? TelegramUser, channel = peer as? TelegramChannel, data = view.cachedData
         let about = (data as? CachedUserData)?.about ?? (data as? CachedGroupData)?.about ?? (data as? CachedChannelData)?.about
+        let secret = view.peers[view.peerId] as? TelegramSecretChat, isDeleted = user.map { EnginePeer($0).isDeleted } ?? true
         let member = channel.map { $0.participationStatus == .member } ?? (peer as? TelegramGroup).map { $0.membership == .Member } ?? true
         return [
             "title": .string(labels.person(peer)), "avatar": .string(avatars.name(peer)), "status": .string(labels.status(view)), "online": .bool(labels.isOnline(view)), "me": .bool(peer.id == account),
             "kind": .string(labels.kind(peer)), "bot": .bool(user?.botInfo != nil), "phone": user?.phone.map { .string($0) } ?? .null, "username": peer.addressName.map { .string($0) } ?? .null, "about": about.map { .string($0) } ?? .null,
             "birthday": (data as? CachedUserData)?.birthday.map { .string(labels.birthday($0)) } ?? .null, "blocked": .bool((data as? CachedUserData)?.isBlocked == true), "member": .bool(member),
             "muted": .bool((view.notificationSettings as? TelegramPeerNotificationSettings)?.isMuted == true),
+            "key": .bool(secret?.embeddedState == .active), "secret": .bool(secret == nil && user?.botInfo == nil && !isDeleted && !peer.id.isTelegramNotifications),
         ]
     }
 }
