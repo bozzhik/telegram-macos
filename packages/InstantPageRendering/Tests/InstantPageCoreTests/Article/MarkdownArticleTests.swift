@@ -100,6 +100,8 @@ final class MarkdownArticleTests: XCTestCase {
         XCTAssertEqual(article(parts, link: { $0.contains("blocked") ? nil : $0 })?.blocks, [.paragraph(.concat([
             .url(text: .plain("a"), url: "https://example.com/a", webpageId: nil), .url(text: .plain("b"), url: "#intro", webpageId: nil), .plain("c"),
         ]))])
+        XCTAssertEqual(article([parts[1]], link: { $0 == "#intro" ? nil : $0 })?.blocks, [.paragraph(.plain("b"))])
+        XCTAssertEqual(article([parts[0]], link: { _ in "shown" })?.blocks, [.paragraph(.url(text: .plain("a"), url: "shown", webpageId: nil))])
     }
 
     func testImagesStandAloneOrInsideText() throws {
@@ -160,6 +162,9 @@ final class MarkdownArticleTests: XCTestCase {
         let images = { (count: Int) in (0 ..< count).map { self.part("\u{fffc}", [Component(identity: $0 + 1, kind: 0)], image: "https://example.com/\($0)") } }
         XCTAssertEqual(article(images(100))?.media.count, 100)
         XCTAssertNil(article(images(101)))
+        let local = part("\u{fffc}", [Component(identity: 101, kind: 0)], image: "data:text/plain,a")
+        XCTAssertEqual(article(images(99) + [local], size: { _ in CGSize(width: 1, height: 1) })?.media.count, 100)
+        XCTAssertNil(article(images(100) + [local], size: { _ in CGSize(width: 1, height: 1) }))
         let tags = { (count: Int) in (0 ..< count).map { _ in self.part("<u>", [self.paragraph], .inlineHTML) } + [self.part("a", [self.paragraph])] }
         XCTAssertNotNil(article(tags(32)))
         XCTAssertNil(article(tags(33)))
