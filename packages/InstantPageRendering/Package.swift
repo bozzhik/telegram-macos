@@ -14,10 +14,12 @@ let engineValues: [Target.Dependency] = engine.isEmpty ? [] : [
     .product(name: "InAppSettings", package: "InAppSettings"),
     .product(name: "Postbox", package: "TelegramEngine"),
     .product(name: "TelegramCore", package: "TelegramEngine"),
+    .product(name: "TelegramMediaResources", package: "TelegramMediaResources"),
+    .product(name: "DocumentRecords", package: "DocumentXPC"),
 ]
 let values: [Target.Dependency] = portableOnly
     ? [.product(name: "Colors", package: "Strings"), .product(name: "Strings", package: "Strings")] + engineValues
-    : [.product(name: "SharedCore", package: "SharedCore")]
+    : [.product(name: "SharedCore", package: "SharedCore"), .product(name: "DocumentRecords", package: "DocumentXPC")]
 let core: [Target] = [
     .target(
         name: "InstantPageCore",
@@ -46,7 +48,8 @@ let package = Package(
         .package(name: "TelegramContext", path: "../TelegramContext"),
         .package(name: "TelegramTheme", path: "../TelegramTheme"),
         .package(name: "TelegramUtils", path: "../TelegramUtils"), .package(name: "InputView", path: "../InputView"),
-    ]) + (portableOnly && hasEngine ? [.package(name: "TelegramEngine", path: engine), .package(name: "InAppSettings", path: "../InAppSettings")] : []),
+    ]) + (portableOnly && hasEngine ? [.package(name: "TelegramEngine", path: engine), .package(name: "InAppSettings", path: "../InAppSettings"),
+        .package(name: "TelegramMediaResources", path: "../TelegramMediaResources"), .package(name: "DocumentXPC", path: "../DocumentXPC")] : []),
     targets: core + (portableOnly ? [] : [
         .target(
             name: "InstantPageRendering",

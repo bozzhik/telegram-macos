@@ -69,6 +69,27 @@ extension DocumentAttributedText {
 }
 
 @available(macOS 12.0, *)
+extension DocumentMarkdownText.Component {
+    var nativeKind: PresentationIntent.Kind? {
+        switch blockKind {
+        case .paragraph: return .paragraph
+        case let .header(level): return .header(level: level)
+        case .orderedList: return .orderedList
+        case .unorderedList: return .unorderedList
+        case let .listItem(ordinal): return .listItem(ordinal: ordinal)
+        case let .codeBlock(languageHint): return .codeBlock(languageHint: languageHint)
+        case .blockQuote: return .blockQuote
+        case .thematicBreak: return .thematicBreak
+        case let .table(columns): return .table(columns: columns.compactMap { PresentationIntent.TableColumn.Alignment(rawValue: $0.rawValue).map { .init(alignment: $0) } })
+        case .tableHeaderRow: return .tableHeaderRow
+        case let .tableRow(rowIndex): return .tableRow(rowIndex: rowIndex)
+        case let .tableCell(columnIndex): return .tableCell(columnIndex: columnIndex)
+        case nil: return nil
+        }
+    }
+}
+
+@available(macOS 12.0, *)
 extension DocumentMarkdownText {
     func makeAttributedString(baseURL: URL?) -> NSAttributedString? {
         guard isValid else { return nil }

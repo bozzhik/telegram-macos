@@ -1,7 +1,42 @@
 import Foundation
-import DocumentRecords
 
-@available(macOS 12.0, *)
+public enum DocumentMarkdownColumnAlignment: Int {
+    case left
+    case center
+    case right
+}
+
+public enum DocumentMarkdownBlockKind: Equatable {
+    case paragraph
+    case header(level: Int)
+    case orderedList
+    case unorderedList
+    case listItem(ordinal: Int)
+    case codeBlock(languageHint: String?)
+    case blockQuote
+    case thematicBreak
+    case table(columns: [DocumentMarkdownColumnAlignment])
+    case tableHeaderRow
+    case tableRow(rowIndex: Int)
+    case tableCell(columnIndex: Int)
+}
+
+public struct DocumentMarkdownInlineStyle: OptionSet {
+    public static let emphasized = DocumentMarkdownInlineStyle(rawValue: 1 << 0)
+    public static let stronglyEmphasized = DocumentMarkdownInlineStyle(rawValue: 1 << 1)
+    public static let code = DocumentMarkdownInlineStyle(rawValue: 1 << 2)
+    public static let strikethrough = DocumentMarkdownInlineStyle(rawValue: 1 << 5)
+    public static let softBreak = DocumentMarkdownInlineStyle(rawValue: 1 << 6)
+    public static let hardBreak = DocumentMarkdownInlineStyle(rawValue: 1 << 7)
+    public static let inlineHTML = DocumentMarkdownInlineStyle(rawValue: 1 << 8)
+
+    public let rawValue: UInt
+
+    public init(rawValue: UInt) {
+        self.rawValue = rawValue
+    }
+}
+
 public struct DocumentMarkdownText: Codable {
     public struct Component: Codable, Equatable {
         public let identity: Int
@@ -18,7 +53,7 @@ public struct DocumentMarkdownText: Codable {
             self.columns = columns
         }
 
-        public var nativeKind: PresentationIntent.Kind? {
+        public var blockKind: DocumentMarkdownBlockKind? {
             guard identity > 0, identity <= 100_000, value >= 0, value <= 1_000_000_000, (hint?.utf8.count ?? 0) <= 32768, columns.count <= 32, columns.allSatisfy({ (0 ... 2).contains($0) }) else { return nil }
             switch kind {
             case 0: return .paragraph
@@ -29,7 +64,7 @@ public struct DocumentMarkdownText: Codable {
             case 5: return .codeBlock(languageHint: hint)
             case 6: return .blockQuote
             case 7: return .thematicBreak
-            case 8: return .table(columns: columns.map { .init(alignment: PresentationIntent.TableColumn.Alignment(rawValue: $0)!) })
+            case 8: return .table(columns: columns.compactMap(DocumentMarkdownColumnAlignment.init))
             case 9: return .tableHeaderRow
             case 10: return .tableRow(rowIndex: value)
             case 11: return value < 32 ? .tableCell(columnIndex: value) : nil
@@ -92,7 +127,7 @@ public struct DocumentMarkdownText: Codable {
             guard run.location == end, run.length > 0, run.length <= units.count - end, boundary(end), boundary(end + run.length), run.components.count <= 128, run.inline <= 0x1ff else { return false }
             var parent = 0
             for component in run.components.reversed() {
-                guard component.nativeKind != nil else { return false }
+                guard component.blockKind != nil else { return false }
                 if let node = nodes[component.identity] {
                     guard node.parent == parent, node.component == component else { return false }
                 } else {
