@@ -484,7 +484,7 @@ final class ClientMain {
     private static let thumbnail = "client-attached:"
 
     private func attach(_ files: [URL]? = nil) {
-        guard let place, let shelf, header.writable, header.attachable, !header.isClosed, !offersStart else { return }
+        guard let place, let shelf, header.writable, !header.isClosed, !offersStart else { return }
         guard drafts[place]?.edit == nil else { return notice("Chat.Edit.Attach.Error") }
         if let files { return attachments.add(files, to: shelf, asPhotos: true) }
         let choices: [Value] = [["title": .string(labels.text("InputAttach.Popover.Photo")), "icon": "menu_shared_media", "id": "photo"], ["title": .string(labels.text("InputAttach.Popover.File")), "icon": "menu_file", "id": "file"]]
@@ -662,7 +662,7 @@ extension ClientMain: ClientHistoryDelegate {
 
     private func showHeader() {
         guard let place else { return }
-        app.show(["chat": ["title": .string(header.title), "status": .string(header.status), "connection": .string(header.connection), "typing": .string(header.typing), "writable": .bool(header.writable), "attachable": .bool(header.attachable), "muted": .bool(header.muted),
+        app.show(["chat": ["title": .string(header.title), "status": .string(header.status), "connection": .string(header.connection), "typing": .string(header.typing), "writable": .bool(header.writable), "muted": .bool(header.muted),
                            "closed": .bool(header.isClosed), "scheduled": .bool(header.isScheduled), "hasScheduled": .bool(header.hasScheduled || !isScheduled && keepsPlans(place)), "waitsFor": .string(header.waitsFor), "ended": .bool(header.isEnded), "secret": .bool(header.isSecret), "empty": .bool(header.isEmpty), "start": .bool(offersStart), "forum": .string(place.threadId == nil || tabs != nil ? "" : String(place.peerId.toInt64()))]])
     }
 

@@ -107,6 +107,27 @@ final class ClientSecretChatsTests: XCTestCase {
         XCTAssertEqual(sent()?.contains(.Failed), false)
     }
 
+    func testAFileWaitsForTheNetwork() throws {
+        let sample = try SampleApp(self, opensSettings: false), id = try opened(sample)
+        XCTAssertFalse(sample.shows("attach"))
+        try answer(id, true, sample)
+        try sample.settle("the paper clip") { sample.shows("attach") }
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../app/assets/sample/music.mp3").standardized
+        XCTAssertEqual(sample.app.window?.emitted?("dropped", [[.string(file.path)]]), true)
+        try sample.settle("the file") { sample.app.window?.value("attached").asList?.first?.fields?["ready"] == true }
+        sample.type("Listen")
+        _ = sample.app.main?.handle("send", [])
+        func sent() -> Message? {
+            first(sample.account.postbox.transaction { transaction in transaction.getTopPeerMessageId(peerId: id, namespace: Namespaces.Message.Local).flatMap(transaction.getMessage) }) ?? nil
+        }
+        try sample.settle("the message") { sent()?.text == "Listen" }
+        sample.draw(40)
+        let message = try XCTUnwrap(sent())
+        XCTAssertEqual((message.media.first as? TelegramMediaFile)?.fileName, "music.mp3")
+        XCTAssertTrue(message.flags.contains(.Unsent))
+        XCTAssertFalse(message.flags.contains(.Failed))
+    }
+
     func testTheTimerOffersEveryPeriodOnce() {
         XCTAssertEqual(ClientLabels.secretTimers, Array(Set(ClientLabels.secretTimers)).sorted())
         XCTAssertEqual(ClientLabels.secretTimers.first, 1)

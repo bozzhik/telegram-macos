@@ -328,10 +328,8 @@ ZStack(alignment: .topLeading) {
                     } else {
                     if count(files()) > 0 { AttachedFiles().id("attached") }
                     HStack(spacing: 10, alignment: .bottom) {
-                        if chat.attachable == true {
-                            IconAction(image: "icon.chatInputAttach", size: 32).cornerRadius(16, curve: "circular").hoverColor("track").accessibility(l10n("VoiceOver.AttachMedia"), role: "button").id("attach")
-                                .onTap { emit("attach") }
-                        }
+                        IconAction(image: "icon.chatInputAttach", size: 32).cornerRadius(16, curve: "circular").hoverColor("track").accessibility(l10n("VoiceOver.AttachMedia"), role: "button").id("attach")
+                            .onTap { emit("attach") }
                         VStack(spacing: 0) {
                             PlainTextInput(text: $draft, placeholder: l10n("Messages.Placeholder.SentMessage"), fill: "clear").lineLimit(8).fillWidth().disabled(covered())
                                 .accessibility(l10n("Messages.Placeholder.SentMessage")).id("draft")
