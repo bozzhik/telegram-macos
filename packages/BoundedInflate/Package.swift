@@ -26,6 +26,7 @@ let package = Package(
         .target(name: "BoundedMemory", dependencies: [.target(name: "BoundedMemoryNative", condition: .when(platforms: [.macOS]))], swiftSettings: memorySettings),
         .target(name: "ContentDigest"),
         .testTarget(name: "BoundedInflateTests", dependencies: ["BoundedInflate", "BoundedInflateNative", .target(name: "Zlib", condition: .when(platforms: [.linux]))]),
+        .testTarget(name: "BoundedInflateRecordedTests", dependencies: ["BoundedInflate"]),
         .testTarget(name: "BoundedMemoryTests", dependencies: ["BoundedMemory"], swiftSettings: memorySettings),
         .testTarget(name: "ContentDigestTests", dependencies: ["ContentDigest"]),
         .target(name: "Zlib", path: "Sources/zlib", publicHeadersPath: "include", linkerSettings: [.linkedLibrary("z", .when(platforms: [.linux]))]),
@@ -36,3 +37,8 @@ if portableOnly {
     package.targets.removeAll { $0.name == "BoundedMemoryNative" }
     package.targets.first { $0.name == "BoundedMemory" }?.dependencies = []
 }
+
+#if os(Windows)
+package.products.removeAll { $0.name == "BoundedInflateNative" }
+package.targets.removeAll { ["BoundedInflateNative", "BoundedInflateTests", "Zlib"].contains($0.name) }
+#endif
