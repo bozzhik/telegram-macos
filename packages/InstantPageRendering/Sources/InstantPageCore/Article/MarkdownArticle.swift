@@ -370,8 +370,10 @@ private func markdownPageResult(from markdown: DocumentMarkdownText, context: Ma
     var rootNodes: [MarkdownIntentNode] = []
     var rootIdentities: Set<Int> = []
 
-    let source = Array(markdown.text.utf16)
+    var end = markdown.text.startIndex
     for run in markdown.runs {
+        let start = end
+        end = markdown.text.utf16.index(start, offsetBy: run.length)
         guard context.budget.registerAttributeRun() else { return nil }
         let components = run.components
         guard !components.isEmpty else { continue }
@@ -397,7 +399,7 @@ private func markdownPageResult(from markdown: DocumentMarkdownText, context: Ma
         for (parent, child) in zip(orderedNodes, orderedNodes.dropFirst()) {
             parent.append(child: child)
         }
-        orderedNodes.last?.spans.append(MarkdownSpan(text: String(decoding: source[run.location ..< run.location + run.length], as: UTF16.self), run: run))
+        orderedNodes.last?.spans.append(MarkdownSpan(text: String(markdown.text[start ..< end]), run: run))
     }
     
     guard !context.budget.isExceeded,
@@ -753,28 +755,29 @@ private func markdownInlineTextSegments(from text: String, formulasByPlaceholder
         return [.plain(text)]
     }
 
-    func slice(_ start: Int, _ end: Int) -> String {
-        String(decoding: units[units.index(units.startIndex, offsetBy: start) ..< units.index(units.startIndex, offsetBy: end)], as: UTF16.self)
-    }
     var result: [MarkdownInlineTextSegment] = []
+    var current = text.startIndex
     var currentLocation = 0
 
     for match in matches {
-        if match.range.location > currentLocation {
-            result.append(.plain(slice(currentLocation, match.range.location)))
+        let start = units.index(current, offsetBy: match.range.location - currentLocation)
+        let end = units.index(start, offsetBy: match.range.length)
+        if start > current {
+            result.append(.plain(String(text[current ..< start])))
         }
 
-        let placeholder = slice(match.range.location, match.range.location + match.range.length)
+        let placeholder = String(text[start ..< end])
         if let descriptor = formulasByPlaceholder[placeholder] {
             result.append(.formula(descriptor))
         } else {
             result.append(.plain(placeholder))
         }
+        current = end
         currentLocation = match.range.location + match.range.length
     }
 
-    if currentLocation < units.count {
-        result.append(.plain(slice(currentLocation, units.count)))
+    if current < text.endIndex {
+        result.append(.plain(String(text[current...])))
     }
 
     return result
