@@ -60,7 +60,7 @@ Titles: Newcomer, Contributor (50), Regular (150), Core (300), Legend (600).
 | 21 | [@yakushevhk](https://github.com/yakushevhk) | 1032 | Legend | 65 | 5 | 243 |
 | 22 | [@Asofwar](https://github.com/Asofwar) | 1027 | Legend | 27 | 6 | 227 |
 | 23 | [@scarexx](https://github.com/scarexx) | 943 | Legend | 39 | 12 | 154 |
-| 24 | [@CBEPX](https://github.com/CBEPX) | 801 | Legend | 13 | 6 | 9 |
+| 24 | [@CBEPX](https://github.com/CBEPX) | 876 | Legend | 14 | 7 | 9 |
 | 25 | [@ludislav](https://github.com/ludislav) | 789 | Legend | 25 | 5 | 30 |
 | 26 | [@roxyash](https://github.com/roxyash) | 763 | Legend | 15 | 7 | 6 |
 | 27 | [@Breakdownx](https://github.com/Breakdownx) | 760 | Legend | 18 | 10 | 9 |
@@ -80,9 +80,9 @@ Titles: Newcomer, Contributor (50), Regular (150), Core (300), Legend (600).
 | 41 | [@thmoscow-byte](https://github.com/thmoscow-byte) | 528 | Core | 14 | 7 | 9 |
 | 42 | [@Devilumen](https://github.com/Devilumen) | 528 | Core | 20 | 10 | 3 |
 | 43 | [@c1osed1](https://github.com/c1osed1) | 524 | Core | 23 | 2 | – |
-| 44 | [@weeik28](https://github.com/weeik28) | 498 | Core | 24 | 3 | 37 |
-| 45 | [@letmehateu](https://github.com/letmehateu) | 446 | Core | 20 | 4 | – |
-| 46 | [@ZHURIk29](https://github.com/ZHURIk29) | 440 | Core | 11 | 4 | 31 |
+| 44 | [@ZHURIk29](https://github.com/ZHURIk29) | 515 | Core | 12 | 5 | 31 |
+| 45 | [@weeik28](https://github.com/weeik28) | 498 | Core | 24 | 3 | 37 |
+| 46 | [@letmehateu](https://github.com/letmehateu) | 446 | Core | 20 | 4 | – |
 | 47 | [@Ampermetorka](https://github.com/Ampermetorka) | 434 | Core | 8 | 5 | – |
 | 48 | [@MAKSIM496](https://github.com/MAKSIM496) | 409 | Core | 46 | 2 | – |
 | 49 | [@atvrd](https://github.com/atvrd) | 402 | Core | 27 | 2 | 33 |
