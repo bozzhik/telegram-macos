@@ -1,5 +1,6 @@
 import Foundation
 import InputDataUI
+import InstantPageDocument
 import InstantPageState
 import LoomAppKit
 import LoomCore
