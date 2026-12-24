@@ -161,6 +161,7 @@
  "packages/PeerModerationUI:tests": "Owner 2026-12-21: community cross-platform tasks may add portable code and tests; prefer deletions",
  "packages/PremiumUI:sources": "Owner 2026-12-21: community cross-platform tasks may add portable code and tests; prefer deletions",
  "packages/LottiePlayer:sources": "Owner 2026-12-21: community cross-platform tasks may add portable code and tests; prefer deletions",
+ "packages/TelegramMediaResources:sources": "Cross-platform #1542: file captions and pixel sizes move here from TelegramMediaImages and TelegramTheme, so portable article data can use them",
  "packages/TelegramMediaResources:tests": "Owner 2026-12-21: community cross-platform tasks may add portable code and tests; prefer deletions",
  "packages/SceneEffects:sources": "Owner 2026-12-21: community cross-platform tasks may add portable code and tests; prefer deletions",
  "packages/SceneEffects:tests": "Owner 2026-12-21: community cross-platform tasks may add portable code and tests; prefer deletions",
