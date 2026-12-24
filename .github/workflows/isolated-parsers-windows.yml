@@ -8,28 +8,38 @@ on:
     paths:
       - 'packages/*XPC/**'
       - 'packages/ApiCredentials/**'
+      - 'packages/AssistantStudio/**'
       - 'packages/AvatarEditorUI/**'
       - 'packages/BoundedInflate/**'
+      - 'packages/CallVideoLayer/**'
+      - 'packages/ChatCompactRows/**'
       - 'packages/ChatCore/**'
       - 'packages/ChatDrawnRows/**'
       - 'packages/ChatExportUI/**'
       - 'packages/ChatHeaderPanels/**'
       - 'packages/ChatHistoryPosition/**'
+      - 'packages/ChatInputPanel/**'
       - 'packages/ChatListUI/**'
       - 'packages/ChatMessageContent/**'
       - 'packages/ChatModeTypes/**'
       - 'packages/ColorPalette/**'
       - 'packages/CurrencyFormat/**'
+      - 'packages/DataUsageUI/**'
       - 'packages/EntertainmentUI/**'
+      - 'packages/FeatureScreensUI/**'
       - 'packages/FoundationUtils/**'
       - 'packages/GalleryUI/**'
+      - 'packages/GroupCallScreenUI/**'
       - 'packages/HLSPlayback/**'
       - 'packages/HTMLBubbles/**'
+      - 'packages/HiddenChats/**'
       - 'packages/HotKey/**'
       - 'packages/ImageCanvasUI/**'
       - 'packages/ImageDecodePortable/**'
       - 'packages/InputTextView/**'
+      - 'packages/InputView/**'
       - 'packages/InstantPageRendering/**'
+      - 'packages/InstantPageUI/**'
       - 'packages/LottiePlayer/**'
       - 'packages/MediaDecodeXPC/**'
       - 'packages/MediaRecorder/**'
@@ -51,9 +61,16 @@ on:
       - 'packages/LoomTelegram/Sources/LoomTelegram/*.swift'
       - 'packages/LoomTelegram/Sources/LoomTelegram/Resources/TelegramLibraries.json'
       - 'packages/LoomTelegramAPI/**'
+      - 'packages/NeuralActivityViews/**'
       - 'packages/RichTextEditorViews/**'
       - 'packages/PlatformIsolation/**'
       - 'packages/PlatformServices/**'
+      - 'packages/PreviewSenderUI/**'
+      - 'packages/QrStudioUI/**'
+      - 'packages/RingBuffer/**'
+      - 'packages/SettingsUI/**'
+      - 'packages/StoriesUI/**'
+      - 'packages/WalletUI/**'
       - 'core-xprojects/libwebp/*.tar.gz'
       - 'submodules/*'
       - 'tools/loom-bindings'
@@ -74,7 +91,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6]
     timeout-minutes: 45
     defaults:
       run:
@@ -92,7 +109,7 @@ jobs:
       - name: Parser sources
         run: |
           git config --global url."https://github.com/".insteadOf "git@github.com:"
-          mapfile -t modules < <(python tools/test-linux-parsers --submodules --shard ${{ matrix.shard }} --shards 4 | tr -d '\r')
+          mapfile -t modules < <(python tools/test-linux-parsers --submodules --shard ${{ matrix.shard }} --shards 6 | tr -d '\r')
           if [ ${#modules[@]} -ne 0 ]; then
             for try in 1 2 3 4; do
               git submodule update --init --depth 1 -- "${modules[@]}" && break
@@ -101,4 +118,4 @@ jobs:
             done
           fi
       - name: Build and test
-        run: python tools/test-linux-parsers --shard ${{ matrix.shard }} --shards 4
+        run: python tools/test-linux-parsers --shard ${{ matrix.shard }} --shards 6
