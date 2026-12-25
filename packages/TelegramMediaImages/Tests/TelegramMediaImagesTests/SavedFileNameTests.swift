@@ -1,4 +1,6 @@
 import XCTest
+import Postbox
+import TelegramCore
 @testable import TelegramMediaImages
 
 final class SavedFileNameTests: XCTestCase {
@@ -12,6 +14,24 @@ final class SavedFileNameTests: XCTestCase {
         let year = calendar.component(.year, from: Date())
         let name = mediaResourceName(from: nil, ext: "jpg")
         XCTAssertTrue(name.hasPrefix("FILE \(year)-"), name)
-        XCTAssertNotNil(name.range(of: #"^FILE [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}\.jpg$"#, options: .regularExpression), name)
+        #if os(Windows)
+        let pattern = #"^FILE [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}\.[0-9]{2}\.[0-9]{2}\.jpg$"#
+        #else
+        let pattern = #"^FILE [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}\.jpg$"#
+        #endif
+        XCTAssertNotNil(name.range(of: pattern, options: .regularExpression), name)
+    }
+
+    func testAFileCanBeCopiedUnderTheNameOfAPhoto() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let source = folder.appendingPathComponent("source")
+        try Data([1, 2, 3]).write(to: source)
+        let photo = TelegramMediaImage(imageId: MediaId(namespace: 0, id: 1), representations: [], immediateThumbnailData: nil, reference: nil, partialReference: nil, flags: [])
+        let name = mediaResourceName(from: photo, ext: "jpg")
+        XCTAssertTrue(name.hasPrefix("IMAGE "), name)
+        try FileManager.default.copyItem(at: source, to: folder.appendingPathComponent(name))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted(), [name, "source"])
     }
 }

@@ -130,7 +130,7 @@ public func chatMessageVideoThumbnail(account: Account, fileReference: FileMedia
     
     return signal |> map { data in
         return ImageDataTransformation(data: data, prepare: { arguments, data, completion in
-            var fittedSize = snappedToBoundingSize(arguments.imageSize, arguments)
+            let fittedSize = snappedToBoundingSize(arguments.imageSize, arguments)
             prefetchMediaImages(data, fittedSize: fittedSize, scale: scale, includeThumbnail: prefetchNeedsThumbnail(data, arguments), completion: completion)
         }, execute: { arguments, data in
             return drawChatMessageVideoThumbnail(arguments: arguments, data: data, scale: scale)

@@ -47,6 +47,15 @@ func blurredImage(_ image: LoomPixelImage, radius: CGFloat, iterations: Int, acc
     return plan.apply(to: bytes, width: width, height: height, rowBytes: rowBytes).flatMap(image.replacing)
 }
 
+private func attachmentFileName(_ name: String) -> String {
+    #if os(Windows)
+    let component = name.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? ""
+    return PlatformDownloadName(component, fallbackExtension: nil)?.fileName ?? "_"
+    #else
+    return URL(fileURLWithPath: name).lastPathComponent
+    #endif
+}
+
 public func prepareTextAttachments(_ attachments: [(data: Data, name: String)]) -> Signal<[URL], NoError> {
     Signal { subscriber in
         let cancelled = Atomic<Bool>(value: false)
@@ -57,7 +66,7 @@ public func prepareTextAttachments(_ attachments: [(data: Data, name: String)]) 
                     urls.forEach { try? FileManager.default.removeItem(at: $0) }
                     return subscriber.putCompletion()
                 }
-                let base = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(URL(fileURLWithPath: name).lastPathComponent), pathExtension = base.pathExtension, stem = base.deletingPathExtension().path
+                let base = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(attachmentFileName(name)), pathExtension = base.pathExtension, stem = base.deletingPathExtension().path
                 var url = base, index = 0
                 while FileManager.default.fileExists(atPath: url.path) {
                     url = URL(fileURLWithPath: pathExtension.isEmpty ? "\(stem)\(index)" : "\(stem)\(index).\(pathExtension)")

@@ -35,7 +35,11 @@ public func mediaResourceMIMEType(from media:Media?) -> String? {
 }
 
 private let mediaResourceNameDateFormatterLock = NSLock()
+#if os(Windows)
+private let mediaResourceNameDateFormatter = fileNameDateFormatter("yyyy-MM-dd HH.mm.ss")
+#else
 private let mediaResourceNameDateFormatter = fileNameDateFormatter("yyyy-MM-dd HH:mm:ss")
+#endif
 
 func fileNameDateFormatter(_ format: String) -> DateFormatter {
     let formatter = DateFormatter()
