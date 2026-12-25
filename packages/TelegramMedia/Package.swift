@@ -33,6 +33,19 @@ let macMedia: [Target.Dependency] = portableOnly ? [] : [
     .product(name: "TelegramMediaPlayer", package: "TelegramMediaPlayer", condition: .when(platforms: [.macOS])),
 ]
 
+#if os(Windows)
+let mediaExcluded = ["MediaPlayerAudioFeatureTap.swift"]
+let mediaPlugins: [Target.PluginUsage] = [.plugin(name: "AudioTapSourcePlugin")]
+let mediaSourceTargets: [Target] = [
+    .executableTarget(name: "AudioTapSourceCopy", path: "AudioTapSourceCopy"),
+    .plugin(name: "AudioTapSourcePlugin", capability: .buildTool(), dependencies: ["AudioTapSourceCopy"]),
+]
+#else
+let mediaExcluded: [String] = []
+let mediaPlugins: [Target.PluginUsage] = []
+let mediaSourceTargets: [Target] = []
+#endif
+
 let media: Target = .target(
     name: "TelegramMedia",
     dependencies: [
@@ -53,7 +66,9 @@ let media: Target = .target(
         .product(name: "TelegramTheme", package: "TelegramTheme"),
         .product(name: "TelegramUtils", package: "TelegramUtils"),
     ] + macMedia,
-    path: "Sources")
+    path: "Sources",
+    exclude: mediaExcluded,
+    plugins: mediaPlugins)
 let mediaPackages: [Package.Dependency] = [
     .package(name: "ApiCredentials", path: "../ApiCredentials"),
     .package(name: "HLSPlayback", path: "../HLSPlayback"),
@@ -138,7 +153,7 @@ let macTests = [
     "MediaFetchPolicy", "MediaTestSupport.swift", "PixelBufferTestBytes.swift", "TGGifConverter", "TelegramMediaUtils/FetchCachedRepresentationsTests.swift",
     "TelegramMediaUtils/MediaBoxAssetTests.swift", "TelegramMediaUtils/WallpaperEightBitTests.swift", "TelegramMediaUtils/WallpaperPreparedImagesTests.swift",
 ]
-let mediaTargets: [Target] = [media, .testTarget(
+let mediaTargets: [Target] = mediaSourceTargets + [media, .testTarget(
     name: "TelegramMediaTests",
     dependencies: ["TelegramMedia"] + ["LockdownMode", "MediaDecodeXPC", "MediaPlayerCore", "PlatformServices", "SharedCore", "TelegramMediaImages", "TelegramTheme"].map { .product(name: $0, package: $0) } + loom,
     path: "Tests/TelegramMediaTests",
