@@ -1,5 +1,7 @@
 import AccountTestSupport
 @testable import AppWiring
+import ChatCore
+import ChatInputText
 import ChatListUI
 import ChatModeTypes
 import Foundation
@@ -164,6 +166,38 @@ final class ChatWindowsTests: WiringTestCase {
         XCTAssertEqual(selection?.additional, false)
         XCTAssertTrue(selection?.navigation === navigation)
         XCTAssertTrue(own.bindings.rootNavigation().controller === page)
+    }
+
+    func testALinkAndATranslationStayInTheWindowTheyWereClickedIn() throws {
+        try open(accounts: 2)
+        request(friend)
+        request(other)
+        request(friend, from: 1)
+        var links = AppLinks(window: { [window] in window }), shown: [ObjectIdentifier] = []
+        links.accounts = { [unowned self] in parents }
+        links.chats = { [windows] in windows.contexts }
+        installLinks(links)
+        LoomAsk.presentProvider = { window, _, _, _, _, _, _, _ in shown.append(ObjectIdentifier(window)) }
+        LoomToast.presentProvider = { shown.append(ObjectIdentifier($1)); return nil }
+        watch("translate.modal")
+        let page = inAppLink.external(link: "https://example.org/page", true), executor = globalLinkExecutor, french = "Bonjour tout le monde, nous allons visiter Paris demain matin.", all = [window] + made
+        let owners = [parents[0], windows.context(peerId: friend, accountId: parents[0].account.id), windows.context(peerId: other, accountId: parents[0].account.id), windows.context(peerId: friend, accountId: parents[1].account.id)]
+        for (target, owner) in zip(all, owners) {
+            all.forEach { $0.isKeyWindow = $0 === target }
+            executor.processURL(page)
+            inAppLink.executeTracked?(page, { _ in })
+            XCTAssertEqual(shown, [ObjectIdentifier(target), ObjectIdentifier(target)])
+            shown = []
+            try XCTUnwrap(executor.translation?(french, target))()
+            XCTAssertTrue(OpenedScreen.opened.last?.account === owner)
+            XCTAssertTrue(AppLinks.shared.current === owner)
+        }
+        XCTAssertEqual(OpenedScreen.opened.count, all.count)
+        all.forEach { $0.isKeyWindow = false }
+        executor.processURL(page)
+        executor.processURL(inAppLink.followResolvedName(link: "", username: "_private_", postId: nil, forceProfile: false, context: try XCTUnwrap(owners[1]), action: nil, callback: { _, _, _, _ in }))
+        XCTAssertEqual(shown, [ObjectIdentifier(window), ObjectIdentifier(made[0])])
+        XCTAssertNil(executor.translation?(french, PortableWindow(size: .zero)))
     }
 
     func testPasscodeSetupOpensInTheChatWindow() throws {

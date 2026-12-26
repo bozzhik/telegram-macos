@@ -221,7 +221,7 @@ public func execute(inapp: inAppLink, window: PlatformWindow? = nil, isExternal:
         default:
             let link = inapp.link
             if isAddressedTelegramLink(link) {
-                confirmLockdownCategory(for: window ?? AppLinks.shared.window(), category: .links, title: L.inApp.linksOpenLinkTitle, information: link, action: L.inApp.linksOpenLink, blockedInformation: L.lockdown.blockedLinks) { confirmed in
+                confirmLockdownCategory(for: window ?? AppLinks.shared.front, category: .links, title: L.inApp.linksOpenLinkTitle, information: link, action: L.inApp.linksOpenLink, blockedInformation: L.lockdown.blockedLinks) { confirmed in
                     if confirmed { resolve(inapp) } else { afterComplete(false) }
                 }
                 return
@@ -261,7 +261,7 @@ private func showResolvedLinkPeerError(_ error: ResolvedLinkPeerError, window: P
 
 private func executeExternalLink(_ link: String, needConfirm: Bool, window: PlatformWindow?, isExternal: Bool, analyticsContext: AnalyticsContext?, afterComplete: @escaping (Bool) -> Void) {
     if LockdownMode.effectiveRule(for: .links) == .never {
-        LoomAppUI.toast(L.lockdown.blockedLinks, for: window ?? AppLinks.shared.window())
+        LoomAppUI.toast(L.lockdown.blockedLinks, for: window ?? AppLinks.shared.front)
         afterComplete(false)
         return
     }
@@ -287,7 +287,7 @@ private func executeExternalLink(_ link: String, needConfirm: Bool, window: Plat
 
     let success: () -> Void = {
         guard LockdownMode.effectiveRule(for: .links) != .never else {
-            LoomAppUI.toast(L.lockdown.blockedLinks, for: window ?? AppLinks.shared.window())
+            LoomAppUI.toast(L.lockdown.blockedLinks, for: window ?? AppLinks.shared.front)
             afterComplete(false)
             return
         }
@@ -299,7 +299,7 @@ private func executeExternalLink(_ link: String, needConfirm: Bool, window: Plat
         var information = L.inAppLinks.confirmOpenExternalNew(target.displayURL)
         if let idnWarning { information += "\n\n" + idnWarning }
         if lockdown, let host = url.host { information = L.inAppLinks.destination(host) + information }
-        confirmExternalLink(window: window ?? AppLinks.shared.window(), information: information, origin: origin, useLoomCaption: isExternal, success: success, cancel: { afterComplete(false) })
+        confirmExternalLink(window: window ?? AppLinks.shared.front, information: information, origin: origin, useLoomCaption: isExternal, success: success, cancel: { afterComplete(false) })
     } else {
         success()
     }
@@ -334,7 +334,7 @@ private func resolveConfirmedLink(_ inapp: inAppLink, window: PlatformWindow?, i
     case let .socks(_, settings, _, applyProxy): applyProxy(settings)
     case .nothing: break
     case let .passportUnavailable(_, context, cancellationURL):
-        showPassportUnavailable(for: window ?? context?.window ?? AppLinks.shared.window(), cancellationURL: isExternal ? cancellationURL : nil)
+        showPassportUnavailable(for: window ?? context?.window ?? AppLinks.shared.front, cancellationURL: isExternal ? cancellationURL : nil)
         afterComplete(false)
         return
     case let .loginCode(_, code): AppLinks.shared.loginCode(code)
@@ -891,12 +891,12 @@ private extension LinkResolver {
 
 private func updateAppAsYouWish(text: String, updateApp: Bool) {
     if updateApp {
-        LoomAppUI.ask(text, ok: L.alert.buttonOKUpdateApp, cancel: L.modal.cancel, for: AppLinks.shared.window()) { answer in
+        LoomAppUI.ask(text, ok: L.alert.buttonOKUpdateApp, cancel: L.modal.cancel, for: AppLinks.shared.front) { answer in
             guard answer.ok else { return }
             AppLinks.shared.update(updateApp)
         }
     } else {
-        LoomAppUI.info(text, ok: L.modal.ok, for: AppLinks.shared.window())
+        LoomAppUI.info(text, ok: L.modal.ok, for: AppLinks.shared.front)
     }
 }
 

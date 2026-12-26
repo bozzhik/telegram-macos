@@ -48,7 +48,7 @@ private final class HoverLinkAvatar: LoomImageSource {
 private func translationAction(_ text: String, window: PlatformWindow) -> (() -> Void)? {
     let language = Translate.detectLanguage(for: text)
     let toLang = appAppearance.languageCode
-    guard language != toLang, let context = AppLinks.shared.accounts().first(where: { $0.window === window }) else { return nil }
+    guard language != toLang, let context = AppLinks.shared.context(where: { $0 === window }) else { return nil }
     return {
         LoomScreens.present("translate.modal", context: context, state: ["from": .string(language ?? ""), "toLang": .string(toLang), "text": .string(text)])
     }

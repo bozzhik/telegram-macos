@@ -29,6 +29,7 @@ public protocol WalletLinks {
 
 public struct AppLinks {
     public var accounts: () -> [any AppAccountContext] = { [] }
+    public var chats: () -> [any AppAccountContext] = { [] }
     public var isClosed: (any AppAccountContext) -> Bool = { _ in false }
     public var window: () -> PlatformWindow
     public var wallet: (any WalletLinks)?
@@ -41,19 +42,21 @@ public struct AppLinks {
     public private(set) static var shared: AppLinks! = nil
     static func install(_ links: AppLinks) { shared = links }
 
-    var current: (any AppAccountContext)? { accounts().first }
+    func context(where matches: (PlatformWindow) -> Bool) -> (any AppAccountContext)? { (accounts() + chats()).first { matches($0.window) } }
+    private var focused: (any AppAccountContext)? { context { $0.isKeyWindow } }
+    var current: (any AppAccountContext)? { focused ?? accounts().first }
+    var front: PlatformWindow { focused?.window ?? window() }
 
     func trusts(_ host: String) -> Bool {
         (current?.appConfiguration.data?["whitelisted_domains"] as? [String] ?? []).contains(host)
     }
 
     func signedIn(_ url: String) -> String? {
-        let accounts = accounts()
-        guard let key = Platform.current.application.keyWindow, let context = accounts.first(where: { $0.window === key }) else { return nil }
+        guard let context = focused else { return nil }
         let hiddenChats = HiddenChatsContext.context(for: context.account)
         return HiddenChatsAutologinGuard.apply(to: url, isProtected: { HiddenChatsAutologinGuard.isProtected(hiddenChats.currentIfLoaded) }, token: { context.autologinToken }) { link, token in
             guard let domains = context.appConfiguration.data?["autologin_domains"] as? [String] else { return nil }
-            return autologinLink(link, token: token, domains: domains, isTestServer: current?.account.testingEnvironment ?? false)
+            return autologinLink(link, token: token, domains: domains, isTestServer: context.account.testingEnvironment)
         }
     }
 }

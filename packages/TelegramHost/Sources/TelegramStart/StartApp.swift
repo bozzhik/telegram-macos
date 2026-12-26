@@ -102,6 +102,7 @@ final class StartApp {
         installChatListActions()
         var openings = AppLinks(window: { [window] in window })
         openings.accounts = { [weak self] in self?.context.map { [$0] } ?? [] }
+        openings.chats = { [chats] in chats.contexts }
         openings.loginCode = { [weak self] in self?.signIn?.applyExternalLoginCode($0) }
         openings.isClosed = { [chats] in $0.isExternal && !chats.isOpen($0) }
         installLinks(openings)

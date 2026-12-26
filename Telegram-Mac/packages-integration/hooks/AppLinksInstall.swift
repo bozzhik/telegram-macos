@@ -23,6 +23,7 @@ func installAppLinks() {
         appDelegate?.enumerateAccountContexts { accounts.append($0) }
         return accounts
     }
+    links.chats = { appDelegate?.supportAccountContextValue?.chats.contexts ?? [] }
     if #available(macOS 10.15, *) { links.wallet = AppWalletLinks() }
     links.plugin = { TelegramLoomPlugins.link($0, context: $1.concrete) }
     links.loginCode = { appDelegate?.applyExternalLoginCode($0) }
