@@ -1,3 +1,22 @@
+test "Dark Mode follows the applied theme through confirmation or dismissal" {
+    expect(darkModeRow().controlled == true && darkModeRow().on == false)
+    tap("theme_night_mode")
+    expectCall("themes.toggleDark", args: [false], count: 1)
+    handle("confirmDark")
+    expectCall("ui.confirm", count: 1)
+    expectCall("themes.toggleDark", args: [true], count: 0)
+    expect(darkModeRow().on == false)
+    handle("darkConfirmed")
+    expectCall("themes.toggleDark", args: [true], count: 1)
+    set(data: [...data, "dark": true])
+    expect(darkModeRow().on == true)
+    set(data: [...data, "dark": false, "systemBased": false, "scheduled": false])
+    tap("theme_night_mode")
+    expectCall("themes.toggleDark", args: [false], count: 2)
+    set(data: [...data, "dark": true])
+    expect(darkModeRow().on == true)
+}
+
 test "loading keeps the preview skeleton and ignores input" {
     scenario("loading")
     expect(element("theme_preview").frame.height == 176)

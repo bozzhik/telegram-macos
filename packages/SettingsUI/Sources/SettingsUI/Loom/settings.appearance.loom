@@ -391,10 +391,12 @@ component SkinPreview(card, thumbnail) {
     }
 }
 
+func darkModeRow() = ["kind": "switch", "id": "theme_night_mode", "title": l10n("Appearance.Settings.DarkMode"), "on": data.dark, "enabled": data.ready, "controlled": true]
+
 SettingsPage(sections: [
     ["id": "preview", "header": l10n("AppearanceSettings.ColorTheme.Header")],
     ["footer": isMonochrome(data.parent) ? l10n("Appearance.Settings.MonochromeInfo") : nil, "rows": [
-        ["kind": "switch", "id": "theme_night_mode", "title": l10n("Appearance.Settings.DarkMode"), "on": data.dark, "enabled": data.ready],
+        darkModeRow(),
         ["kind": "switch", "id": "theme_chat_mode", "title": l10n("Appearance.Settings.BubblesMode"), "on": data.bubbled, "enabled": data.ready],
         ["kind": "link", "id": "theme_wallpaper", "title": l10n("GeneralSettings.ChatBackground"), "hidden": !data.bubbled],
         ["kind": "nameColor", "id": "name_color"],
