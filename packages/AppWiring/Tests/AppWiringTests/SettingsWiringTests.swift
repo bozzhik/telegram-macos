@@ -27,9 +27,7 @@ final class SettingsWiringTests: WiringTestCase {
         AppHooks.installAvatars()
         let context = try account(), id = PeerId(namespace: Namespaces.Peer.CloudUser, id: ._internalFromInt64Value(77))
         let person = TelegramUser(id: id, accessHash: nil, firstName: "Ada", lastName: "Lovelace", username: nil, phone: nil, photo: [], botInfo: nil, restrictionInfo: nil, flags: [], emojiStatus: nil, usernames: [], storiesHidden: nil, nameColor: nil, backgroundEmojiId: nil, profileColor: nil, profileBackgroundEmojiId: nil, subscriberCount: nil, verificationIconFileId: nil)
-        let stored = expectation(description: "stored")
-        _ = context.account.postbox.transaction { updatePeersCustom(transaction: $0, peers: [person]) { $1 } }.start(completed: { stored.fulfill() })
-        wait(for: [stored], timeout: 30)
+        complete("stored", context.account.postbox.transaction { updatePeersCustom(transaction: $0, peers: [person]) { $1 } })
         var shown: LoomPixelImage?
         let avatars = LoomPeerAvatars.make(account: context.account, fallback: nil)
         let request = avatars.loadImage("peer:\(id.toInt64()):letters:30", size: CGSize(width: 120, height: 120), scale: 1) { image, _ in shown = image }
@@ -40,14 +38,11 @@ final class SettingsWiringTests: WiringTestCase {
     func testTheStatesOfAVideoAvatarReachTheSettingsPageInOrder() {
         let states: [VideoAvatarGeneratorState] = [.start(thumb: "/missing/thumb.jpg"), .progress(0.5), .complete(thumb: "/missing/thumb.jpg", video: "/missing/film.mp4", keyFrame: 1.5), .error]
         var received: [SettingsAvatarVideoState] = []
-        let done = expectation(description: "all states")
-        let subscription = (settingsAvatarVideoImages(Signal<VideoAvatarGeneratorState, NoError> { subscriber in
+        complete("all states", settingsAvatarVideoImages(Signal<VideoAvatarGeneratorState, NoError> { subscriber in
             states.forEach(subscriber.putNext)
             subscriber.putCompletion()
             return EmptyDisposable
-        })).start(next: { received.append($0.0) }, completed: { done.fulfill() })
-        wait(for: [done], timeout: 30)
-        subscription.dispose()
+        })) { received.append($0.0) }
         XCTAssertEqual(received, [.start(thumb: "/missing/thumb.jpg"), .progress(0.5), .complete(thumb: "/missing/thumb.jpg", video: "/missing/film.mp4", keyFrame: 1.5), .error])
     }
 

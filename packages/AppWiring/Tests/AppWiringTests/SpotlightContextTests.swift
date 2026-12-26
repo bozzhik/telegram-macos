@@ -50,12 +50,7 @@ final class SpotlightContextTests: WiringTestCase {
         wiringUser(PeerId(namespace: Namespaces.Peer.CloudUser, id: ._internalFromInt64Value(id)), name)
     }
 
-    private func finish(_ signal: Signal<Never, NoError>) {
-        let ready = expectation(description: "end")
-        let disposable = (signal |> deliverOnMainQueue).start(completed: { ready.fulfill() })
-        wait(for: [ready], timeout: 30)
-        disposable.dispose()
-    }
+    private func finish(_ signal: Signal<Never, NoError>) { complete("end", signal) }
 
     private func open(_ own: Int64, _ name: String, recent: [TelegramUser]) throws -> Account {
         let me = user(own, name)

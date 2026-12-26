@@ -19,9 +19,8 @@ final class SkinWiringTests: WiringTestCase {
     }
 
     func testTheStoredThemeIsShownAtOnceAndFollowed() throws {
-        let manager = try account().sharedContext.accountManager, stored = expectation(description: "stored")
-        _ = updateThemeInteractivetly(accountManager: manager) { $0.withUpdatedPalette(nightAccentPalette).withUpdatedBubbled(true) }.start(completed: { stored.fulfill() })
-        wait(for: [stored], timeout: 30)
+        let manager = try account().sharedContext.accountManager
+        complete("stored", updateThemeInteractivetly(accountManager: manager) { $0.withUpdatedPalette(nightAccentPalette).withUpdatedBubbled(true) })
         XCTAssertFalse(theme.colors.isDark)
         var windows = 0
         following = AppTheme.follow(manager, scale: .single(1)) { apply in

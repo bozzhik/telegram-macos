@@ -248,15 +248,7 @@ final class PageWiringTests: WiringTestCase {
         XCTAssertEqual(layer?.isPlayable, true)
 
         func loadReaction(_ id: Int64) -> (TelegramMediaFile?, LottieAnimation?)? {
-            var loaded: (TelegramMediaFile?, LottieAnimation?)?
-            let done = expectation(description: "Load custom reaction \(id)")
-            let disposable = (SceneEffectsHooks.loadCustomReactionFileAndAnimation(reactionContext, id, CGSize(width: 32, height: 32)) |> take(1) |> deliverOnMainQueue).start(next: { value in
-                loaded = value
-                done.fulfill()
-            })
-            wait(for: [done], timeout: 5)
-            disposable.dispose()
-            return loaded
+            value("Load custom reaction \(id)", of: SceneEffectsHooks.loadCustomReactionFileAndAnimation(reactionContext, id, CGSize(width: 32, height: 32)))
         }
 
         let missing = loadReaction(999)

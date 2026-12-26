@@ -223,6 +223,19 @@ class WiringTestCase: XCTestCase {
         XCTAssertTrue(condition(), what, file: file, line: line)
     }
 
+    func value<T>(_ what: String, of signal: Signal<T, NoError>) -> T? {
+        var value: T?
+        complete(what, signal |> take(1)) { value = $0 }
+        return value
+    }
+
+    func complete<T, E>(_ what: String, _ signal: Signal<T, E>, next: @escaping (T) -> Void = { _ in }) {
+        var isDone = false
+        let work = (signal |> deliverOnMainQueue).start(next: next, completed: { isDone = true })
+        defer { work.dispose() }
+        waitUntil(what, timeout: 30) { isDone }
+    }
+
     func settle() { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2)) }
 
     func picture(width: Int = 2, height: Int = 1) throws -> LoomPixelImage {

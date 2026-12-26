@@ -35,12 +35,10 @@ final class VideoChatWiringTests: WiringTestCase {
         let opened = { [account = context.account] (_: AccountEntry) -> Signal<AccountResult, NoError> in .single(.authorized(account)) }
         shared.openAccounts(with: OpenAccounts.Host(open: opened, openSignIn: opened, setup: { _ in }, cleanup: { .complete() }, signsInToTest: true))
         shared.openAccounts.start()
-        var stored = false
-        _ = (context.account.postbox.transaction { [group, call] in
+        complete("The group is stored", context.account.postbox.transaction { [group, call] in
             $0.updatePeersInternal([group], update: { _, updated in updated })
             $0.updatePeerCachedData(peerIds: [group.id]) { _, _ in CachedGroupData().withUpdatedActiveCall(call) }
-        } |> deliverOnMainQueue).start(completed: { stored = true })
-        waitUntil("The group is stored") { stored }
+        })
         return context
     }
 
