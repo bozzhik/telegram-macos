@@ -63,9 +63,16 @@ final class StartChatWindowsTests: XCTestCase {
 
         try checkTheLock(of: main.sharedContext, over: [start.window, window], titled: window)
 
-        window.close()
+        AppActions.perform(.chatListOpenPeerInNewWindow, main, main.peerId)
+        let notes = try XCTUnwrap(app.chats.context(peerId: main.peerId, accountId: id)?.hostWindow as? PortableWindow)
+        LoomModals.closeAll(in: window)
+        for modifiers in [DesktopKeyModifiers.meta.union(.shift), .meta] {
+            XCTAssertTrue(presenter.shown.contains(ObjectIdentifier(window)))
+            window.sendEvent(DesktopInputEvent(typeMask: PlatformEventKind.keyDown.mask, kind: .keyDown, hostWindow: window, keyPress: KeyboardKey.W.rawValue, modifiers: modifiers, location: .zero))
+        }
         XCTAssertFalse(presenter.shown.contains(ObjectIdentifier(window)))
         XCTAssertNil(app.chats.context(peerId: Self.friend, accountId: id))
+        XCTAssertTrue(notes.isVisible && start.window.isVisible)
     }
 
     private func checkTheLock(of shared: StartShared, over windows: [PortableWindow], titled window: PortableWindow) throws {

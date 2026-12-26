@@ -17,7 +17,7 @@ enum StartMenuKeys {
     }
 
     static func install(_ keys: [KeyboardKey: () -> Void] = usual, in window: PortableWindow) {
-        for (key, action) in keys {
+        for (key, action) in keys.merging([.W: { [weak window] in window?.close() }], uniquingKeysWith: { own, _ in own }) {
             window.set(key, .command, with: window) { event in
                 guard event.modifiers.isDisjoint(with: key == .Equal ? [.option, .control] : [.shift, .option, .control]) else { return .rejected }
                 action()
