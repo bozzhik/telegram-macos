@@ -5,15 +5,16 @@
 #define _WIN32_WINNT 0x0A00
 #include <windows.h>
 #include <mmsystem.h>
+#include <mmddk.h>
 #include <stdlib.h>
 #include <string.h>
+#include <wchar.h>
 #pragma comment(lib, "winmm.lib")
 #pragma comment(lib, "advapi32.lib")
 
 #define AUDIO_SLOT_COUNT 4
 #define AUDIO_STALL_WAITS 10
-#define AUDIO_DRV_QUERYFUNCTIONINSTANCEID (0x0800u + 17u)
-#define AUDIO_DRV_QUERYFUNCTIONINSTANCEIDSIZE (0x0800u + 18u)
+#define AUDIO_WATCH_INTERVAL_MS 1000
 
 typedef struct {
     WAVEHDR header;
@@ -41,6 +42,7 @@ struct platform_windows_audio_watch {
     HANDLE change_event;
     HANDLE stop_event;
     int cancelled;
+    int armed;
 };
 
 static uint32_t system_open(void **handle, const void *format, void *done_event) {
@@ -324,20 +326,21 @@ void platform_windows_audio_close(platform_windows_audio_stream *stream) {
 }
 
 int32_t platform_windows_audio_default_id(uint16_t *units, int32_t capacity) {
-    if (!units || capacity <= 0 || waveOutGetNumDevs() == 0) {
+    DWORD preferred, flags;
+    if (!units || capacity <= 0 ||
+        waveOutMessage((HWAVEOUT)(UINT_PTR)WAVE_MAPPER, DRVM_MAPPER_PREFERRED_GET, (DWORD_PTR)&preferred, (DWORD_PTR)&flags) != MMSYSERR_NOERROR ||
+        preferred >= waveOutGetNumDevs()) {
         return 0;
     }
+    HWAVEOUT device = (HWAVEOUT)(UINT_PTR)preferred;
     DWORD size_bytes = 0;
-    MMRESULT size_status = waveOutMessage((HWAVEOUT)0, AUDIO_DRV_QUERYFUNCTIONINSTANCEIDSIZE, (DWORD_PTR)&size_bytes, 0);
+    MMRESULT size_status = waveOutMessage(device, DRV_QUERYFUNCTIONINSTANCEIDSIZE, (DWORD_PTR)&size_bytes, 0);
     if (size_status == MMSYSERR_NOERROR && size_bytes >= 2 && size_bytes <= 4096) {
         wchar_t buffer[2049];
         memset(buffer, 0, sizeof(buffer));
-        MMRESULT read_status = waveOutMessage((HWAVEOUT)0, AUDIO_DRV_QUERYFUNCTIONINSTANCEID, (DWORD_PTR)buffer, (DWORD_PTR)size_bytes);
+        MMRESULT read_status = waveOutMessage(device, DRV_QUERYFUNCTIONINSTANCEID, (DWORD_PTR)buffer, (DWORD_PTR)size_bytes);
         if (read_status == MMSYSERR_NOERROR) {
             int32_t max_units = (int32_t)(size_bytes / 2);
-            if (max_units > 2048) {
-                max_units = 2048;
-            }
             int32_t count = 0;
             while (count < max_units && count < capacity && buffer[count] != 0) {
                 units[count] = (uint16_t)buffer[count];
@@ -351,14 +354,14 @@ int32_t platform_windows_audio_default_id(uint16_t *units, int32_t capacity) {
 
     WAVEOUTCAPSW caps;
     memset(&caps, 0, sizeof(caps));
-    if (waveOutGetDevCapsW(0, &caps, sizeof(caps)) != MMSYSERR_NOERROR) {
+    if (waveOutGetDevCapsW(preferred, &caps, sizeof(caps)) != MMSYSERR_NOERROR) {
         return 0;
     }
-    int32_t count = 0;
-    while (count < MAXPNAMELEN && count < capacity && caps.szPname[count] != 0) {
-        units[count] = (uint16_t)caps.szPname[count];
-        count++;
-    }
+    wchar_t fallback[MAXPNAMELEN + 12];
+    int32_t count = swprintf_s(fallback, ARRAYSIZE(fallback), L"%lu:%ls", preferred, caps.szPname);
+    if (count <= 0) return 0;
+    if (count > capacity) count = capacity;
+    memcpy(units, fallback, count * sizeof(*units));
     return count;
 }
 
@@ -376,29 +379,26 @@ double platform_windows_audio_monotonic_time(void) {
 
 platform_windows_audio_watch *platform_windows_audio_watch_open(void) {
     HKEY key = NULL;
-    LONG status = RegOpenKeyExW(
+    RegOpenKeyExW(
         HKEY_LOCAL_MACHINE,
         L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\MMDevices\\Audio\\Render",
         0,
         KEY_NOTIFY | KEY_WOW64_64KEY,
         &key
     );
-    if (status != ERROR_SUCCESS || !key) {
-        return NULL;
-    }
     HANDLE change_event = CreateEventW(NULL, FALSE, FALSE, NULL);
     HANDLE stop_event = CreateEventW(NULL, TRUE, FALSE, NULL);
     if (!change_event || !stop_event) {
         if (change_event) CloseHandle(change_event);
         if (stop_event) CloseHandle(stop_event);
-        RegCloseKey(key);
+        if (key) RegCloseKey(key);
         return NULL;
     }
     platform_windows_audio_watch *watch = (platform_windows_audio_watch *)calloc(1, sizeof(platform_windows_audio_watch));
     if (!watch) {
         CloseHandle(change_event);
         CloseHandle(stop_event);
-        RegCloseKey(key);
+        if (key) RegCloseKey(key);
         return NULL;
     }
     InitializeCriticalSection(&watch->lock);
@@ -418,27 +418,18 @@ int32_t platform_windows_audio_watch_wait(platform_windows_audio_watch *watch) {
     if (cancelled) {
         return 0;
     }
-    LONG status = RegNotifyChangeKeyValue(
-        watch->key,
-        TRUE,
-        REG_NOTIFY_CHANGE_NAME | REG_NOTIFY_CHANGE_LAST_SET,
-        watch->change_event,
-        TRUE
-    );
-    if (status != ERROR_SUCCESS) {
-        return 0;
+    if (!watch->armed && watch->key) {
+        watch->armed = RegNotifyChangeKeyValue(
+            watch->key, TRUE, REG_NOTIFY_CHANGE_NAME | REG_NOTIFY_CHANGE_LAST_SET, watch->change_event, TRUE
+        ) == ERROR_SUCCESS;
     }
-    HANDLE handles[2];
-    handles[0] = watch->stop_event;
-    handles[1] = watch->change_event;
-    DWORD waited = WaitForMultipleObjects(2, handles, FALSE, INFINITE);
+    HANDLE handles[] = { watch->stop_event, watch->change_event };
+    DWORD waited = WaitForMultipleObjects(watch->armed ? 2 : 1, handles, FALSE, AUDIO_WATCH_INTERVAL_MS);
+    if (waited == WAIT_OBJECT_0 + 1) watch->armed = 0;
     EnterCriticalSection(&watch->lock);
     cancelled = watch->cancelled;
     LeaveCriticalSection(&watch->lock);
-    if (cancelled || waited != WAIT_OBJECT_0 + 1) {
-        return 0;
-    }
-    return 1;
+    return !cancelled && (waited == WAIT_OBJECT_0 + 1 || waited == WAIT_TIMEOUT);
 }
 
 void platform_windows_audio_watch_cancel(platform_windows_audio_watch *watch) {
