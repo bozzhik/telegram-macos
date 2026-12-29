@@ -625,27 +625,25 @@ final class MediaPlayerContext {
         }
         self.playerStatus.set(MediaPlayerStatus(generationTimestamp: statusTimestamp, duration: duration, dimensions: CGSize(), timestamp: min(max(timestamp, 0.0), duration), baseRate: self.baseRate, volume: self.volume, seekId: self.seekId, status: playbackStatus))
 
-        if performActionAtEndNow {
-            if !self.stoppedAtEnd {
-                switch self.actionAtEnd {
-                case let .loop(f):
-                    guard case .playing = self.state else { return }
-                    self.seek(timestamp: 0.0, action: .play)
-                    f?()
-                case .stop:
-                    self.stoppedAtEnd = true
-                    self.pause()
-                case let .action(f):
-                    self.stoppedAtEnd = true
-                    self.pause()
-                    f()
-                case let .loopDisablingSound(f):
-                    guard case .playing = self.state else { return }
-                    self.enableSound = false
-                    self.seek(timestamp: 0.0, action: .play)
-                    f()
-                }
-            }
+        guard performActionAtEndNow, !self.stoppedAtEnd else { return }
+        switch self.actionAtEnd {
+        case let .loop(f):
+            guard case .playing = self.state else { return }
+            self.seek(timestamp: 0.0, action: .play)
+            f?()
+        case .stop:
+            self.stoppedAtEnd = true
+            self.pause()
+        case let .action(f):
+            guard case .playing = self.state else { return }
+            self.stoppedAtEnd = true
+            self.pause()
+            f()
+        case let .loopDisablingSound(f):
+            guard case .playing = self.state else { return }
+            self.enableSound = false
+            self.seek(timestamp: 0.0, action: .play)
+            f()
         }
     }
 }

@@ -105,11 +105,12 @@ final class MediaPlayerWithoutOutputTests: XCTestCase {
                            resourceSize: nil, appliesContentFilter: false)
     }
 
-    func testALateEndDoesNotLoopAPausedVideo() throws {
+    func testALateEndWaitsForPlaybackBeforeCallingTheEndAction() throws {
         let queue = Queue(), storage = try openStorage()
         queue.sync {
-            var loops = 0
-            for action in [MediaPlayerActionAtEnd.loop({ loops += 1 }), .loopDisablingSound({ loops += 1 })] {
+            var calls = 0
+            let ended = { calls += 1 }
+            for action in [MediaPlayerActionAtEnd.loop(ended), .loopDisablingSound(ended), .action(ended)] {
                 let player = makePlayer(queue: queue, status: ValuePromise(ignoreRepeated: true), storage: storage, enableSound: false)
                 let picture = Picture()
                 picture.buffering = true
@@ -119,10 +120,10 @@ final class MediaPlayerWithoutOutputTests: XCTestCase {
                 player.pause()
                 picture.buffering = false
                 picture.statusUpdated()
-                XCTAssertEqual(loops, 0)
+                XCTAssertEqual(calls, 0)
                 player.play()
-                XCTAssertEqual(loops, 1)
-                loops = 0
+                XCTAssertEqual(calls, 1)
+                calls = 0
             }
         }
     }
