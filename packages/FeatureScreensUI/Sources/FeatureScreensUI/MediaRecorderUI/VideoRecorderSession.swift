@@ -1,5 +1,5 @@
 import AppAnalytics; import ChatModeTypes; import Foundation
-import InputDataUI; import LoomCore; import PlatformServices; import FoundationUtils; import LoomSignalBridge
+import LoomApp; import InputDataUI; import PlatformServices; import FoundationUtils; import LoomSignalBridge
 import LoomTelegramAPI; import LoomUI; import MediaRecorder; import SwiftSignalKit; import TelegramMedia
 import TelegramMediaImages
 
@@ -64,7 +64,7 @@ final class VideoRecorderSession: LoomAppDataHost, LoomBoundLibrary {
         case .videoRecorderShowLive:
             state.analyticsRecordingJourney?.started()
             state.analyticsRecordingJourney?.resumed()
-            preview.showLive(in: call.origin as? LoomView)
+            preview.showLive(in: call.origin as? any LoomPageView)
         case .videoRecorderShowPaused:
             guard case let .paused(info) = status else { return }
             state.analyticsRecordingJourney?.paused()
@@ -152,12 +152,12 @@ final class VideoRecorderLoomPreview: LoomMountedControl {
         LayerMount(layer: layer, frame: layer.frame).place(in: live)
         capture = layer
     }
-    func showLive(in screen: LoomView?) {
+    func showLive(in screen: (any LoomPageView)?) {
         hideFinished()
         live.opacity = 1
         guard let layer = removePausedPlayer() else { return }
         let remove: () -> Void = { [weak layer] in layer?.removeFromSuperlayer() }
-        if screen?.mirrorKeyframes(of: "resume-fade", onto: layer, holdsLastFrame: true, completesWhenCut: true, completion: remove) != true { remove() }
+        if screen?.playKeyframes(of: "resume-fade", onto: layer, holdsLastFrame: true, completesWhenCut: true, completion: remove) != true { remove() }
     }
     func showPaused(_ path: String, duration: Double) {
         hideFinished()
