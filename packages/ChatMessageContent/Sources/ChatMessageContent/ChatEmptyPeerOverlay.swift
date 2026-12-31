@@ -1,13 +1,14 @@
 import Foundation
 import ChatCore
 import FeatureNavigation
-import InlineStickerLayer
+import InlineText
 import InputDataUI
 import InputTextView
 import Localization
 import LoomApp
 import LoomTelegram
 import LoomUI
+import LottiePlayer
 import SwiftSignalKit
 import TelegramContext
 import TelegramCore
@@ -30,12 +31,11 @@ final class ChatEmptyPeerOverlay {
     let pipeline = LoomImagePipeline()
     private let registry = LoomHostText.shared
     private var images: [String: Asset] = [:]
-    private var stickers: [String: () -> LoomHostedLayer] = [:]
     private var greeting: (file: TelegramMediaFile, frames: EmojiFrameRegistration?)?
     private var labels: [String: TelegramTextLayout] = [:]
     private var links: [String: (TelegramTextLayout, Any, NSRange)] = [:]
     private let linkHover = ChatTextLinkHover()
-    private var generations: [String: (layout: TelegramTextLayout, palette: Int, spans: Value)] = [:]
+    private var generations: [String: (layout: TelegramTextLayout, palette: Int, spans: Value, emoji: [Value], frames: [EmojiFrameRegistration])] = [:]
     private var width = CGFloat.zero
     private var hasStand = false
     private var measuredWidth = CGFloat.zero
@@ -51,8 +51,6 @@ final class ChatEmptyPeerOverlay {
 
     deinit { generations.keys.forEach { registry.unregister(imageScope + $0) } }
 
-    func layer(_ element: any LoomMediaSlot) -> LoomHostedLayer? { stickers[element.image]?() }
-
     func facts(width viewWidth: CGFloat, view: LoomView) -> Value {
         let theme = item.presentation
         typealias Metrics = ChatEmptyPeerItem.Metrics
@@ -65,7 +63,6 @@ final class ChatEmptyPeerOverlay {
         }
 
         images.removeAll(keepingCapacity: true)
-        stickers.removeAll(keepingCapacity: true)
         labels.removeAll(keepingCapacity: true)
         links.removeAll(keepingCapacity: true)
         let body = item.measureText(width: measuredWidth)
@@ -101,14 +98,15 @@ final class ChatEmptyPeerOverlay {
         if greeting?.file !== item.sticker || greeting?.frames == nil {
             greeting = item.sticker.map { ($0, EmojiFrames.register(file: $0, context: context)) }
         }
+        let liteEmoji = context.isLite(.emoji)
         let sticker = item.sticker.map { file -> Value in
             let target = CGSize(width: Metrics.stickerSide, height: Metrics.stickerSide)
             let size = file.dimensions?.size.aspectFitted(target) ?? target
-            return dimensions(size, ["key": greeting?.frames.map { .string($0.key) } ?? .null, "still": .bool(context.isLite(.emoji) || greeting?.frames?.kind == .stillImage)])
+            return dimensions(size, ["key": greeting?.frames.map { .string($0.key) } ?? .null, "still": .bool(liteEmoji || greeting?.frames?.kind == .stillImage)])
         } ?? .null
         return .record([
             "scale": .double(System.backingScale),
-            "body": bodyRecord,
+            "body": bodyRecord, "liteEmoji": .bool(liteEmoji),
             "link": link, "intro": intro, "premium": .bool(item.premiumRequired),
             "media": media, "stand": art, "sticker": sticker,
             "vertical": .bool(item.chatInteraction.presentation.monoforumState == .vertical),
@@ -138,34 +136,38 @@ final class ChatEmptyPeerOverlay {
                 }
             }
         }
-        var emoji: [Value] = []
-        if let context {
-            let textColor = label.lastInk ?? theme.colors.text
-            for embedded in label.embeddedItems where embedded.rect.width > 10 {
-                guard let sticker = embedded.value as? InlineStickerItem, case let .attribute(attribute) = sticker.source else { continue }
-                let token = ChatEmptyPeerItem.stickerPrefix + "\(id):\(emoji.count):\(attribute.fileId):\((attribute.color ?? textColor).argb)"
-                stickers[token] = {
-                    EmptyPeerStickerLayer(InlineStickerItemLayer(account: context.account, inlinePacksContext: context.inlinePacksContext,
-                                                               emoji: attribute, size: embedded.rect.size, playPolicy: sticker.playPolicy ?? .loop,
-                                                               textColor: textColor), context: context)
-                }
-                emoji.append(dimensions(embedded.rect.size, [
-                    "source": .string(token), "x": .double(embedded.rect.minX), "y": .double(embedded.rect.minY)
-                ]))
+        if generations[id]?.layout !== label || generations[id]?.palette != palette {
+            let spans: Value
+            if let host = ChatPlainLabel.hostLayout(label) {
+                let generation = registry.register(imageScope + id, host.withLinks(ranges, paletteIdentity: palette))
+                spans = LoomHostText.spans(id: imageScope + id, generation: generation, text: label.value.string)
+            } else {
+                spans = .list([])
             }
-        }
-        let spans: Value
-        if let entry = generations[id], entry.layout === label && entry.palette == palette {
-            spans = entry.spans
-        } else if let host = ChatPlainLabel.hostLayout(label) {
-            let generation = registry.register(imageScope + id, host.withLinks(ranges, paletteIdentity: palette))
-            spans = LoomHostText.spans(id: imageScope + id, generation: generation, text: label.value.string)
-            generations[id] = (label, palette, spans)
-        } else {
-            spans = .list([])
+            var frames: [EmojiFrameRegistration] = []
+            var emoji: [Value] = []
+            if let context {
+                let ink = label.lastInk ?? theme.colors.text
+                for embedded in label.embeddedItems where embedded.rect.width > 10 {
+                    guard let sticker = embedded.value as? InlineStickerItem, case let .attribute(attribute) = sticker.source,
+                          let frame = EmojiFrames.register(fileId: attribute.fileId, file: attribute.file, context: context,
+                                                           textColor: ink, explicitColor: attribute.color,
+                                                           defaultStatusColor: attribute.file?.paintToText == true ? ink : nil) else { continue }
+                    let rect = attribute.file?.dimensions == nil ? embedded.rect : EmojiFrames.fitRect(for: attribute.file, in: embedded.rect)
+                    let mode = (sticker.playPolicy ?? .loop).frameMode(still: frame.kind == .stillImage)
+                    let usesOriginalColor = attribute.file.map { !$0.paintToText && !isDefaultStatusesPackId($0.emojiReference) } == true
+                    let tint = usesOriginalColor ? attribute.color : frame.tint
+                    frames.append(frame)
+                    emoji.append(dimensions(rect.size, [
+                        "key": .string(frame.key), "mode": .string(mode), "ink": tint.map { .string($0.loomSRGBHex) } ?? .null,
+                        "x": .double(rect.minX), "y": .double(rect.minY)
+                    ]))
+                }
+            }
+            generations[id] = (label, palette, spans, emoji, frames)
         }
         return dimensions(label.layoutSize, [
-            "id": .string(id), "spans": spans, "lines": .int(label.lineCount), "emoji": .list(emoji),
+            "id": .string(id), "spans": generations[id]?.spans ?? .list([]), "lines": .int(label.lineCount), "emoji": .list(generations[id]?.emoji ?? []),
             "spoken": .string(String.spokenLabel(label.value.spoken)), "hover": .list(hoverRegions),
             "mayMenu": .bool(label.mayItems && !label.alwaysStaticItems)
         ])
@@ -286,27 +288,5 @@ final class ChatEmptyPeerOverlay {
             return false
         }
         return true
-    }
-}
-
-private final class EmptyPeerStickerLayer: LoomHostedArtwork {
-    private let sticker: InlineStickerItemLayer
-    private weak var context: (any AccountContextProtocol)?
-
-    init(_ sticker: InlineStickerItemLayer, context: any AccountContextProtocol) {
-        self.sticker = sticker
-        self.context = context
-        super.init(sticker)
-        sticker.isPlayable = false
-    }
-
-    deinit { sticker.isPlayable = false }
-
-    override func hostChanged() { sticker.superview = host as? PlatformHost }
-
-    override func playbackChanged() {
-        let playable = isPlayable && context?.isLite(.emoji) == false && sticker.superview?.hostWindow?.isKeyWindow == true
-        sticker.isPlayable = playable
-        if playable { sticker.resumeIfNeeded() }
     }
 }

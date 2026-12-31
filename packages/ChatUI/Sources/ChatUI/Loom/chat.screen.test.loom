@@ -4523,6 +4523,30 @@ test "empty chat: the greeting sticker and the intro take their taps" {
     expectEvent("emptyPremium", args: ["empty-peer-intro"])
 }
 
+test "empty chat: inline emoji keep their frame rate, repeat policy and tint" {
+    expect(emptyPeerEmojiSource(["key": "plain", "mode": "loop"], false) == "frames:plain:loop:rate=30:keep")
+    expect(emptyPeerEmojiSource(["key": "colored", "mode": "once:count=2:end=first", "ink": "#687BAAFF"], false) == "frames:colored:once:count=2:end=first:rate=30:keep:tint")
+    expect(emptyPeerEmojiSource(["key": "colored", "mode": "once:count=2:end=first", "ink": "#687BAAFF"], true) == "frames:colored:still:rate=30:keep:tint")
+    expect(emptyPeerEmojiSource(["key": "static", "mode": "still"], false) == "frames:static:still:rate=30:keep")
+}
+
+test "empty chat: repeated inline emoji keep their own sizes and leave with the text" {
+    set(s: ["w": 600, "h": 400])
+    handle("historyEmpty", args: ["profile", ["background": "card", "body": ["id": "empty-peer-text",
+        "spans": ["Welcome"], "spoken": "Welcome", "w": 180, "h": 48, "lines": 2, "mayMenu": true,
+        "emoji": [["key": "sample", "mode": "loop", "x": 12, "y": 4, "w": 16, "h": 16],
+                  ["key": "sample", "mode": "loop", "x": 52, "y": 24, "w": 20, "h": 18]]]], false, 0])
+    expect(element("empty-peer-text").exists)
+    expect(element("empty-peer-text.emoji.0").exists && element("empty-peer-text.emoji.1").exists)
+    expect(element("empty-peer-text.emoji.0").frame.width == 16 && element("empty-peer-text.emoji.0").frame.height == 16)
+    expect(element("empty-peer-text.emoji.1").frame.width == 20 && element("empty-peer-text.emoji.1").frame.height == 18)
+    expect(element("empty-peer-text.ink").exists)
+    menu("empty-peer-text")
+    expectEvent("emptyMenu", args: ["empty-peer-text"])
+    handle("historyEmpty", args: [nil, nil, false, 1])
+    expect(!element("empty-peer-text.emoji.0").exists && !element("empty-peer-text.emoji.1").exists)
+}
+
 test "empty chat: the greeting follows its registered frame source and motion setting" {
     expect(emptyGreetingSource([:], false) == "")
     expect(emptyGreetingSource(["key": "first"], false) == "frames:first:loop:rate=30")

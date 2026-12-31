@@ -12,7 +12,7 @@ final class ChatHistoryPinSources: LoomRoutedImages {
 
     init(fallback: LoomImageSource?) { self.fallback = fallback }
 
-    static func claims(_ element: any LoomMediaSlot) -> Bool { element.image.hasPrefix(ChatLoomAvatarVideo.prefix) || ChatLoomDrawnService.topicEmojiKey(element.image) != nil || ChatEmptyPeerItem.claims(element) }
+    static func claims(_ element: any LoomMediaSlot) -> Bool { element.image.hasPrefix(ChatLoomAvatarVideo.prefix) || ChatLoomDrawnService.topicEmojiKey(element.image) != nil }
 
     override func inlineMedia(_ id: String, size: CGSize, tint: LoomColor) -> LoomInlineMedia? { fallback?.inlineMedia(id, size: size, tint: tint) }
 

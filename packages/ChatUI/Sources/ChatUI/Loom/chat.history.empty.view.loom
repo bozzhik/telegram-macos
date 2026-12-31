@@ -119,7 +119,9 @@ func profilePlacement(p) {
         "premiumHeight": premiumHeight, "offset": offset, "bodyBottom": bodyY + textHeight]
 }
 
-component EmptyPeerLabel(label, x, y, interactive = true, accessible = true, smooth = false) {
+func emptyPeerEmojiSource(e, lite) = "frames:" + e.key + ":" + (lite ? "still" : e.mode) + ":rate=30:keep" + (e.ink == nil ? "" : ":tint")
+
+component EmptyPeerLabel(label, x, y, interactive = true, accessible = true, smooth = false, liteEmoji = false) {
     let inkX = 2
     let inkY = 3
     ZStack(alignment: .topLeading) {
@@ -136,9 +138,9 @@ component EmptyPeerLabel(label, x, y, interactive = true, accessible = true, smo
                 .offset(x: -inkX, y: -inkY).id(label.id + ".ink")
                 .accessibility(role: accessible ? "staticTextValue" : "none", value: label.spoken)
         }
-        for e in label.emoji key e.source {
-            Media(e.source).frame(width: e.w, height: e.h).offset(x: e.x, y: e.y)
-                .pixelSnap(false).hitThrough().accessibility(role: "none")
+        for e, i in label.emoji key "\(i):\(e.key)" {
+            TintedMedia(name: emptyPeerEmojiSource(e, liteEmoji), ink: e.ink ?? "text").frame(width: e.w, height: e.h).offset(x: e.x, y: e.y)
+                .pixelSnap(false).hitThrough().accessibility(role: "none").id("\(label.id).emoji.\(i)")
         }
     }.frame(width: label.w, height: label.h).offset(x: x, y: y).id(label.id)
         .onMenu { if interactive && label.mayMenu { emit("emptyMenu", label.id) } }
@@ -163,7 +165,7 @@ component EmptyProfileCard(p, reduced) {
             Icon(name: p.stand.source).frame(width: p.stand.w, height: p.stand.h)
                 .offset(x: profileCenter(g.w, p.stand.w), y: profilePadding).id("empty-peer-art")
         }
-        EmptyPeerLabel(label: p.body, x: g.bodyX, y: g.bodyY)
+        EmptyPeerLabel(label: p.body, x: g.bodyX, y: g.bodyY, liteEmoji: p.liteEmoji)
         if !p.stand && !p.media && p.sticker {
             Media(emptyGreetingSource(p.sticker, reduced)).frame(width: p.sticker.w, height: p.sticker.h).pressScale(1.03)
                 .offset(x: profileCenter(g.w, p.sticker.w), y: g.bodyBottom + 10)
