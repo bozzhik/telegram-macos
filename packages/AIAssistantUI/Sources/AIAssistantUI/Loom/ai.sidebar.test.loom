@@ -185,3 +185,16 @@ test "a hook without a name shows its event once" {
     scenario("mixed")
     expect(element("row:hooks:2").text == state("data").sections.hooks[0].title)
 }
+
+test "sidebar avatar closes only its current playback" {
+    scenario("mixed")
+    set(animating: ["group:5": ["key": "group-sticker", "run": 2, "palette": 5, "shape": 3]])
+    expect(element("avatar-animation:groups:5").frame.width == 18)
+    handle("avatarFrame", args: ["group:5", 1, "closed"])
+    expectCall("assistantSidebar.request", args: ["finishAvatar", "group:5", 1], count: 0)
+    handle("avatarFrame", args: ["group:5", 2, "load"])
+    expect(state("loadedAvatars")["group:5"] == 2)
+    handle("avatarFrame", args: ["group:5", 2, "closed"])
+    expect(state("loadedAvatars")["group:5"] == nil)
+    expectCall("assistantSidebar.request", args: ["finishAvatar", "group:5", 2], count: 1)
+}
