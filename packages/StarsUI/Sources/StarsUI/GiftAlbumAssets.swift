@@ -1,11 +1,9 @@
 import ChatModeTypes
-import Foundation
 import HiddenChats
 import InputDataUI
-import LoomApp; import LoomCore
+import LoomApp
 import LoomTelegram
 import LoomTelegramAPI
-import LoomUI
 import SwiftSignalKit
 import TelegramContext
 import TelegramCore
@@ -64,8 +62,7 @@ public final class GiftAlbumAssets: LoomBoundLibrary, LoomPageBackend {
     let giftCards: GiftCardsLoom
     private weak var presentedGiftModal: ModalPresentable?
     private weak var screen: LoomScreenController?
-    private var surface: LoomColor?
-    private var label: LoomColor?
+    private var surface, label: PlatformColor?
     private var menu: Value = .null
     private var session: GiftAlbums?
     var album: Int32 = -1
@@ -84,7 +81,7 @@ public final class GiftAlbumAssets: LoomBoundLibrary, LoomPageBackend {
         session?.select(id)
     }
 
-    public func setProfileColors(_ card: LoomColor?, _ text: LoomColor?) {
+    public func setProfileColors(_ card: PlatformColor?, _ text: PlatformColor?) {
         surface = card
         label = text
         session?.publish()
@@ -103,9 +100,9 @@ public final class GiftAlbumAssets: LoomBoundLibrary, LoomPageBackend {
         chipImages.update(collections: items)
         giftCards.keep(keys)
         return ["linkPrefix": .string(context.meUrlPrefix), "boostLevel": .optionalInt((model as? TelegramChannel)?.approximateBoostLevel), "inProfile": .bool(embedded), "liquidGlass": .bool(Platform.current.glass.enabled),
-                "profileCardColor": surface.map { LoomColorComponents.rgbaRecord(PlatformColor($0).sRGB) } ?? .null,
-                "profileLabelColor": label.map { LoomColorComponents.rgbaRecord(PlatformColor($0).sRGB) } ?? .null,
-                "cardInk": LoomColorComponents.rgbaRecord((surface.map { PlatformColor($0) } ?? theme.colors.accent).readableInk)]
+                "profileCardColor": surface.map { LoomColorComponents.rgbaRecord($0.sRGB) } ?? .null,
+                "profileLabelColor": label.map { LoomColorComponents.rgbaRecord($0.sRGB) } ?? .null,
+                "cardInk": LoomColorComponents.rgbaRecord((surface ?? theme.colors.accent).readableInk)]
     }
 
     public func observe(_ read: LoomReadRequest, _ call: LoomCall, _ backend: LoomAppDataAccountBackend, _ emit: @escaping (LoomAppDataUpdate) -> Void) -> (() -> Void)? {
@@ -125,7 +122,7 @@ public final class GiftAlbumAssets: LoomBoundLibrary, LoomPageBackend {
 
     private struct GiftCardInput: Equatable {
         let gift: ProfileGiftsContext.State.StarGift
-        let surface: LoomColor?
+        let surface: PlatformColor?
     }
 
     func card(_ gift: Gift, _ key: String) -> Value {
@@ -142,28 +139,22 @@ public final class GiftAlbumAssets: LoomBoundLibrary, LoomPageBackend {
         })
     }
 
-    private func presentGiftModal(_ controller: ModalPresentable, source: LoomModalSource) {
-        presentedGiftModal = controller
-        LoomScreens.present(controller, for: context.hostWindow, source: source)
-    }
-
     func openGift(_ option: Gift, _ giftKey: String, _ toPeer: EnginePeer, _ folder: ProfileGiftsContext, _ call: LoomCall) {
         guard presentedGiftModal?.modal == nil else { return }
         let hiddenChats = HiddenChatsContext.context(for: context.account).current
         let fromPeer = option.fromPeer.flatMap { hiddenChats.allowsActivity(from: $0.id) ? $0 : nil }
-        let source = call.ownerScreen?.platformView.map { LoomModalSource.element("gift." + giftKey, in: $0) } ?? .automatic
 
         let transaction = StarsContext.State.Transaction.giftPlaceholder(option.gift, amount: option.gift.generic?.price ?? 0, date: option.date, peer: .peer(toPeer))
 
-        switch option.gift {
+        let modal = switch option.gift {
         case let .unique(gift):
-            if let controller = LoomScreens.modal("stars.gift.nft", context: context, native: ["gift": option.gift, "source": StarGiftNftSource.quickLook(toPeer, gift), "transaction": transaction, "purpose": profileGiftPurpose(option, sender: fromPeer, refunded: false), "giftsContext": folder as Any, "pinnedInfo": (album == -1 ? option.reference : nil).map { GiftPinnedInfo(pinnedInfo: option.pinnedToTop, reference: $0) } as Any]) {
-                presentGiftModal(controller, source: source)
-            }
+            LoomScreens.modal("stars.gift.nft", context: context, native: ["gift": option.gift, "source": StarGiftNftSource.quickLook(toPeer, gift), "transaction": transaction, "purpose": profileGiftPurpose(option, sender: fromPeer, refunded: false), "giftsContext": folder as Any, "pinnedInfo": (album == -1 ? option.reference : nil).map { GiftPinnedInfo(pinnedInfo: option.pinnedToTop, reference: $0) } as Any])
         default:
-            if let modal = LoomScreens.modal("stars.transaction", context: context, state: ["fromPeerId": .string(String(peerId.toInt64()))], native: ["peer": fromPeer as Any, "transaction": transaction, "purpose": profileGiftPurpose(option, sender: nil, refunded: option.isRefunded), "reference": option.reference as Any, "profileContext": folder as Any]) {
-                presentGiftModal(modal, source: source)
-            }
+            LoomScreens.modal("stars.transaction", context: context, state: ["fromPeerId": .string(String(peerId.toInt64()))], native: ["peer": fromPeer as Any, "transaction": transaction, "purpose": profileGiftPurpose(option, sender: nil, refunded: option.isRefunded), "reference": option.reference as Any, "profileContext": folder as Any])
+        }
+        if let modal {
+            presentedGiftModal = modal
+            LoomScreens.present(modal, for: context.hostWindow, source: call.ownerScreen?.platformView.map { .element("gift." + giftKey, in: $0) } ?? .automatic)
         }
     }
 

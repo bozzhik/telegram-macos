@@ -26,14 +26,14 @@ extension XCTestCase {
         return LoomPluginRuntime(registry: registry, backend: backend, writeBackend: writeBackend, isPeerVisible: isPeerVisible)
     }
 
-    func pluginTestInterface(_ runtime: LoomPluginRuntime, directoryPrefix: String, theme: LoomTheme = .light,
-                             size: CGSize = CGSize(width: 700, height: 500)) throws -> (interface: LoomPluginInterface, window: PluginTestWindow) {
+    func pluginTestInterface(_ runtime: LoomPluginRuntime, directoryPrefix: String, theme: LoomTheme = .light, compile: @escaping LoomPluginPackage.Compile = LoomPluginPackage.compileIsolated,
+                             size: CGSize = CGSize(width: 700, height: 500), trust: LoomPluginInstallTrust? = nil, repository: LoomPluginRepository? = nil, localize: @escaping (String) -> String = { $0 }, dock: @escaping LoomPluginPanels.Dock = { _, _ in false }) throws -> (interface: LoomPluginInterface, window: PluginTestWindow) {
         startPluginTestApplication()
         let window = pluginTestWindow(CGRect(origin: CGPoint(x: 40, y: 40), size: size))
         addTeardownBlock { window.close() }
         let directory = try pluginTestDirectory(prefix: directoryPrefix)
         let interface = LoomPluginInterface(runtime: runtime, parent: window, placementFile: directory.appendingPathComponent("panels.json"),
-                                            theme: { theme }, localize: { $0 }, dock: { _, _ in false })
+                                            theme: { theme }, compile: compile, trust: trust, repository: repository, localize: localize, dock: dock)
         addTeardownBlock { interface.dismiss() }
         interface.panels.makeWindow = PluginMemoryWindows().make
         return (interface, window)
@@ -78,12 +78,11 @@ extension LoomPluginRegistry {
 
 #if canImport(AppKit)
 typealias PluginTestWindow = NSWindow
+final class PluginWindowEvent: NSEvent { weak var host: NSWindow?; override var window: NSWindow? { host ?? super.window } }
 
 func startPluginTestApplication() { _ = NSApplication.shared }
 
-extension XCTestCase {
-    func drawPluginTestPages() {}
-}
+extension XCTestCase { func drawPluginTestPages() {} }
 
 func pluginTestWindow(_ frame: CGRect, style: NSWindow.StyleMask = .titled) -> NSWindow {
     let window = NSWindow(contentRect: frame, styleMask: style, backing: .buffered, defer: false)

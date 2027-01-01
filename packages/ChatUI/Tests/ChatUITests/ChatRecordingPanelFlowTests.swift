@@ -63,7 +63,7 @@ extension ChatHistoryMediaModeTests {
         func point(at offset: CGFloat) throws {
             try compose(width: 480)
             let view = try XCTUnwrap(panel.overlayScreen?.presenter?.view), overlay = try XCTUnwrap(view.hostWindow)
-            let disc = view.convert(view.rect(of: try XCTUnwrap(view.element(id: "overlay.disc"))), to: nil)
+            let disc = view.convert(try XCTUnwrap(view.pageRect(id: "overlay.disc")), to: nil)
             let center = window.point(CGPoint(x: disc.midX, y: disc.midY), from: overlay)
             #if canImport(AppKit)
             let mouse = NSEvent.mouseLocation, target = window.convertPoint(toScreen: center)
@@ -86,7 +86,7 @@ extension ChatHistoryMediaModeTests {
         var counts = (sent: 0, cleared: 0)
         MediaRecorderHooks.setPendingRecording = { _, _, _, _ in counts.sent += 1 }
         MediaRecorderHooks.clearRecordingState = { _ in counts.cleared += 1 }
-        let window = UITestBootstrap.pointerWindow(size: CGSize(width: 504, height: 300))
+        let window = UITestBootstrap.window(size: CGSize(width: 504, height: 300))
         context.playbackWindow = window
         let interaction = ChatInteraction(chatLocation: .peer(context.peerId), context: context, mode: .history), recorder = ScriptedRecorder(autohold: false)
         let panel = ChatInputRecordingPanel(chatInteraction: interaction, recorder: recorder), content = try XCTUnwrap(window.contentView)

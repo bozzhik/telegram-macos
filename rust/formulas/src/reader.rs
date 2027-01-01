@@ -113,6 +113,7 @@ enum Until {
     End,
     Brace,
     Bracket,
+    InlineMath,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -149,6 +150,7 @@ struct Reader<'a> {
     at: usize,
     depth: u32,
     font: FontStyle,
+    scaled_size: u16,
     keeps_spaces: bool,
     breaks_line: bool,
     inner: Inner,
@@ -167,6 +169,7 @@ impl<'a> Reader<'a> {
             at: 0,
             depth: 0,
             font: FontStyle::Default,
+            scaled_size: 0,
             keeps_spaces: false,
             breaks_line: false,
             inner: Inner::Closed,
@@ -257,6 +260,7 @@ impl<'a> Reader<'a> {
         if name.is_empty() {
             match self.take() {
                 Some(Sign::Ascii(byte)) if b"{}$#%&_| ,>:;!\\".contains(&byte) => {}
+                Some(Sign::Ascii(byte)) if self.keeps_spaces && b"'\".^~=(".contains(&byte) => {}
                 Some(Sign::Other) if &self.source[start..self.at] == "\u{37E}" => {}
                 _ => self.at = start,
             }
@@ -409,7 +413,7 @@ impl<'a> Reader<'a> {
     }
 
     fn store(&mut self, atom: Atom) -> List {
-        self.formula.atoms.push(atom);
+        self.formula.atoms.push(Atom { scaled_size: self.scaled_size, ..atom });
         List::starting_at(self.formula.atoms.len() - 1)
     }
 
@@ -487,7 +491,9 @@ impl<'a> Reader<'a> {
             return Err(error(ErrorCode::NestingTooDeep, message));
         }
         self.depth += 1;
+        let previous = (self.font, self.scaled_size);
         let list = self.read_atoms(until)?;
+        (self.font, self.scaled_size) = previous;
         self.depth -= 1;
         Ok(list)
     }
@@ -555,15 +561,33 @@ impl<'a> Reader<'a> {
                     return Ok(self.single(table));
                 }
                 Sign::Ascii(b'\\') => {
+                    if until == Until::InlineMath && self.takes(b')') {
+                        return Ok(list);
+                    }
                     let name = self.read_command();
-                    let command = *commands::command(name)
+                    let text_command = self.keeps_spaces.then(|| commands::text_command(name)).flatten();
+                    if text_command.is_some() && name.starts_with(|c: char| c.is_ascii_alphabetic()) {
+                        self.skip_whitespace();
+                    }
+                    let command = text_command
+                        .or_else(|| commands::command(name).copied())
                         .ok_or_else(|| error(ErrorCode::InvalidCommand, format!("Invalid command \\{name}")))?;
                     match command {
+                        Command::Size(size) => {
+                            self.scaled_size = size;
+                            self.skip_whitespace();
+                            continue;
+                        }
+                        Command::FontDeclaration(style) => {
+                            self.font = style;
+                            self.skip_whitespace();
+                            continue;
+                        }
                         Command::Sign(kind, sign) => {
                             let text = self.added_sign(sign);
                             self.append_text(&mut list, kind, text);
                         }
-                        Command::Font { .. } | Command::Colored | Command::Tag => {
+                        Command::Font { .. } | Command::Emphasis | Command::Colored | Command::Tag => {
                             if command == Command::Colored {
                                 self.read_color()?;
                             }
@@ -585,6 +609,7 @@ impl<'a> Reader<'a> {
                             continue;
                         }
                         Command::NoNumber => continue,
+                        Command::AllowBreak if !self.keeps_spaces => continue,
                         Command::Middle => {
                             if until != Until::End || self.depth != self.inner_depth {
                                 return Err(error(ErrorCode::MissingLeft, "Missing matching \\left"));
@@ -656,6 +681,7 @@ impl<'a> Reader<'a> {
         match until {
             Until::Brace => Err(error(ErrorCode::MismatchedBraces, "Missing closing brace")),
             Until::Bracket => Err(error(ErrorCode::CharacterNotFound, "Expected character not found: ]")),
+            Until::InlineMath => Err(error(ErrorCode::CharacterNotFound, "Missing \\)")),
             Until::One | Until::End => Ok(list),
         }
     }
@@ -663,8 +689,13 @@ impl<'a> Reader<'a> {
     fn read_styled(&mut self, command: Command) -> Fallible<Draft> {
         self.skip_whitespace();
         let before = (self.font, self.keeps_spaces);
-        if let Command::Font { style, keeps_spaces } = command {
-            (self.font, self.keeps_spaces) = (style, keeps_spaces);
+        match command {
+            Command::Font { style, keeps_spaces } => (self.font, self.keeps_spaces) = (style, keeps_spaces),
+            Command::Emphasis => {
+                self.font = if self.font == FontStyle::Italic { FontStyle::Roman } else { FontStyle::Italic };
+                self.keeps_spaces = true;
+            }
+            _ => {}
         }
         let group = self.read_list(Until::One)?;
         (self.font, self.keeps_spaces) = before;
@@ -675,7 +706,7 @@ impl<'a> Reader<'a> {
         if let Some(atom) = self.atom(previous)
             && let Content::Operator { limits, .. } | Content::Stack { limits, .. } = &mut atom.content
         {
-            *limits = value;
+            *limits = if value { Limits::AboveBelow } else { Limits::Side };
             return Ok(());
         }
         let message = if value {
@@ -755,7 +786,21 @@ impl<'a> Reader<'a> {
                 {
                     return Some(Atom::new(Kind::Variable, text));
                 }
-                let is_drawn = self.keeps_spaces || sorts_within(cluster, '\u{410}', '\u{44F}');
+                let mut letters = cluster.chars();
+                if let (false, Some(sign), None) = (self.keeps_spaces, letters.next(), letters.next()) {
+                    match commands::pasted(sign) {
+                        Some(Command::Sign(kind, sign)) => return Some(self.sign(kind, sign)),
+                        Some(Command::Operator { name, limits }) => {
+                            let name = self.added_text(name);
+                            let limits = if limits { Limits::Display } else { Limits::Side };
+                            return Some(Atom::new(Kind::LargeOperator, Content::Operator { name, limits }));
+                        }
+                        _ => {}
+                    }
+                }
+                let is_drawn = self.keeps_spaces
+                    || sorts_within(cluster, '\u{410}', '\u{44F}')
+                    || cluster.parse::<char>().is_ok_and(is_visible);
                 is_drawn.then(|| Atom::new(Kind::Ordinary, text))
             }
         }
@@ -787,7 +832,7 @@ impl<'a> Reader<'a> {
             }
             self.prepend(&mut base, Atom::new(Kind::Space, Content::Space(spacing.into())));
         }
-        Atom::new(Kind::LargeOperator, Content::Stack { base: base.first, spacing, limits: true })
+        Atom::new(Kind::LargeOperator, Content::Stack { base: base.first, spacing, limits: Limits::AboveBelow })
     }
 
     fn read_continued_alignment(&mut self) -> Fallible<Alignment> {
@@ -820,6 +865,7 @@ impl<'a> Reader<'a> {
         self.formula.cells.truncate(mark.2);
         self.formula.text.truncate(before);
         let name = self.added_text(&name);
+        let limits = if limits { Limits::Display } else { Limits::Side };
         Ok(Atom::new(Kind::LargeOperator, Content::Operator { name, limits }))
     }
 
@@ -854,9 +900,37 @@ impl<'a> Reader<'a> {
             continued,
         };
         Ok(match command {
+            Command::TextBox => {
+                let list = self.read_styled(Command::Font { style: FontStyle::Roman, keeps_spaces: true })?.first;
+                Atom::new(Kind::Underline, Content::Boxed(list))
+            }
+            Command::InlineMath => {
+                let previous = (self.font, self.keeps_spaces);
+                (self.font, self.keeps_spaces) = (FontStyle::Default, false);
+                let mut list = self.read_list(Until::InlineMath)?;
+                (self.font, self.keeps_spaces) = previous;
+                self.prepend(&mut list, Atom::new(Kind::Style, Content::Style(LineStyle::Text)));
+                inner(list.first, Delimiter::INVISIBLE, Delimiter::INVISIBLE)
+            }
             Command::Operator { name, limits } => {
                 let name = self.added_text(name);
+                let limits = if limits { Limits::Display } else { Limits::Side };
                 Atom::new(Kind::LargeOperator, Content::Operator { name, limits })
+            }
+            Command::MathOperator => {
+                let base = self.read()?;
+                Atom::new(Kind::LargeOperator, Content::Stack { base, spacing: 0, limits: Limits::Side })
+            }
+            Command::ProbabilityLimit => {
+                let name = self.added_text("plim");
+                Atom::new(Kind::LargeOperator, Content::Operator { name, limits: Limits::AboveBelow })
+            }
+            Command::LimitWithLine { above } => {
+                let text = self.added_text("lim");
+                let letters = self.single(Atom::new(Kind::Ordinary, Content::Text(text)));
+                let content = if above { Content::Overline(letters.first) } else { Content::Underline(letters.first) };
+                let base = self.single(Atom::new(if above { Kind::Overline } else { Kind::Underline }, content));
+                Atom::new(Kind::LargeOperator, Content::Stack { base: base.first, spacing: 0, limits: Limits::Display })
             }
             Command::Space(space) => Atom::new(Kind::Space, Content::Space(space.into())),
             Command::Length { in_braces } => self.read_space(name, in_braces)?,
@@ -917,7 +991,9 @@ impl<'a> Reader<'a> {
                 let limit = Some(self.read()?);
                 let base = self.read_list(Until::One)?;
                 let spacing = match self.atom(base.first) {
-                    Some(atom) if base.first == base.last => atom.kind.operator_spacing(),
+                    Some(atom) if base.first == base.last && matches!(atom.content, Content::Text(_)) => {
+                        atom.kind.operator_spacing()
+                    }
                     _ => 0,
                 };
                 let stack = self.stack(base, spacing);
@@ -927,12 +1003,10 @@ impl<'a> Reader<'a> {
                     Atom { subscript: limit, ..stack }
                 }
             }
-            Command::Arrow(arrow) => {
-                let arrow = self.sign(Kind::Relation, arrow);
-                let base = self.single(arrow);
-                let stack = self.stack(base, Kind::Relation.operator_spacing());
+            Command::Arrow { character, minimum } => {
                 let subscript = self.read_optional_list()?;
-                Atom { subscript, superscript: Some(self.read()?), ..stack }
+                let superscript = Some(self.read()?);
+                Atom { subscript, superscript, ..Atom::new(Kind::Relation, Content::Arrow { character, minimum }) }
             }
             Command::BinaryMod => {
                 let base = self.read_mod();
@@ -966,7 +1040,7 @@ impl<'a> Reader<'a> {
 
     fn read_mod(&mut self) -> Draft {
         let name = self.added_text("mod");
-        self.single(Atom::new(Kind::LargeOperator, Content::Operator { name, limits: false }))
+        self.single(Atom::new(Kind::LargeOperator, Content::Operator { name, limits: Limits::Side }))
     }
 
     fn read_begin(&mut self) -> Fallible<Atom> {
@@ -1124,9 +1198,10 @@ impl<'a> Reader<'a> {
                 limited(name != "split" || table.columns <= 2, "have at most 2 columns")?;
                 Table { row_spacing: 1, alignments: Columns::Alternating, ..table }
             }
-            "displaylines" | "gather" | "gather*" | "equation" | "equation*" => {
+            "displaylines" | "gather" | "gather*" | "gathered" | "equation" | "equation*" => {
                 limited(table.columns == 1, "only have 1 column")?;
-                Table { row_spacing: 1, ..table }
+                let cell_style = (name == "gathered").then_some(LineStyle::Display);
+                Table { row_spacing: 1, cell_style, ..table }
             }
             "eqnarray" => {
                 limited(table.columns == 3, "only have 3 columns")?;
@@ -1161,6 +1236,16 @@ impl<'a> Reader<'a> {
         self.formula.tables.push(table);
         Atom::new(Kind::Table, Content::Table(id))
     }
+}
+
+fn is_visible(character: char) -> bool {
+    !(character.is_whitespace()
+        || character.is_control()
+        || matches!(
+            character,
+            '\u{AD}' | '\u{61C}' | '\u{180E}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{206F}'
+                | '\u{FE00}'..='\u{FE0F}' | '\u{FEFF}' | '\u{FFF9}'..='\u{FFFD}' | '\u{E0000}'..='\u{E0FFF}'
+        ))
 }
 
 fn accented_letter(cluster: &str) -> Option<(char, Option<Mark>)> {

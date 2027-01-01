@@ -9,6 +9,7 @@ use crate::numbers::{Point, most};
 #[derive(Clone, Copy)]
 pub(super) struct Line {
     pub size: f64,
+    pub nominal: f64,
     pub style: LineStyle,
     pub is_final: bool,
 }
@@ -69,10 +70,13 @@ impl Typesetter<'_> {
             previous = Some(atom.kind);
             let fused = waiting.filter(|waiting: &usize| {
                 let waiting = &self.formula.atoms[*waiting];
-                [atom.kind, waiting.kind] == [Kind::Ordinary; 2] && waiting.font == atom.font && !waiting.has_scripts()
+                [atom.kind, waiting.kind] == [Kind::Ordinary; 2]
+                    && waiting.font == atom.font
+                    && waiting.scaled_size == atom.scaled_size
+                    && !waiting.has_scripts()
             });
             if let (None, Some(waiting)) = (fused, waiting) {
-                self.place(waiting, &mut row);
+                self.place(waiting, &mut row, line.size);
             }
             if let (true, Content::Text(span)) = (needs_style, atom.content) {
                 self.formula.atoms[index].content = Content::Text(self.styled(span, atom.font));
@@ -83,7 +87,7 @@ impl Typesetter<'_> {
             }
         }
         if let Some(waiting) = waiting {
-            self.place(waiting, &mut row);
+            self.place(waiting, &mut row, line.size);
         }
         (row.has_content || row.chain.first.is_some()).then(|| self.nodes.list(row.chain))
     }
@@ -117,14 +121,19 @@ impl Typesetter<'_> {
         while !self.formula.atoms[index].has_scripts()
             && let Some(next) = self.formula.atoms[index].rest.first()
             && self.formula.atoms[next].kind == Kind::Number
+            && self.formula.atoms[index].scaled_size == self.formula.atoms[next].scaled_size
         {
             self.fuse(index, next);
             self.formula.atoms[index].rest = self.formula.atoms[next].rest;
         }
     }
 
-    fn place(&mut self, index: usize, row: &mut Row) {
+    fn place(&mut self, index: usize, row: &mut Row, inherited_size: f64) {
         let atom = self.formula.atoms[index];
+        row.line.size = match atom.scaled_size {
+            0 => inherited_size,
+            scaled => row.line.nominal * f64::from(scaled) / 1000.0,
+        };
         if let Content::Style(style) = atom.content {
             row.line.style = style;
             return;
@@ -174,6 +183,7 @@ impl Typesetter<'_> {
             Content::Radical { radicand, degree } => self.radical(index, radicand, degree, line),
             Content::Operator { name, .. } => self.operator(index, name, line),
             Content::Stack { base, spacing, .. } => self.stack(index, base, spacing, line)?,
+            Content::Arrow { character, minimum } => self.arrow(index, character, minimum, line),
             Content::Inner { list, left, right, size } => self.inner(list, [left, right], size, line),
             Content::Overline(list) => self.overline(list, line),
             Content::Underline(list) => self.underline(list, line),
@@ -192,7 +202,9 @@ impl Typesetter<'_> {
         self.nodes.append(&mut row.chain, base, Point { x: row.x, y: 0.0 });
         let mut width = self.nodes[base].width;
         match atom.content {
-            Content::Stack { .. } if atom.has_scripts() => {
+            Content::Stack { .. } | Content::Arrow { .. }
+                if atom.has_scripts() && !self.formula.atoms[index].has_scripts() =>
+            {
                 width -= self.units(Constant::SpaceAfterScript, line.size);
             }
             Content::Operator { .. } if self.formula.atoms[index].subscript.is_some() => {
@@ -228,7 +240,8 @@ impl Typesetter<'_> {
         let atom = self.formula.atoms[index];
         let style = style_for_scripts(line.style);
         let is_final = line.is_final && !matches!(atom.content, Content::Overline(_));
-        let line = Line { size: self.scaled(line.size, style), style, is_final };
+        let line =
+            Line { size: self.scaled(line.size, style), nominal: self.scaled(line.nominal, style), style, is_final };
         [atom.superscript, atom.subscript].map(|list| list.and_then(|list| self.line(list, line)))
     }
 

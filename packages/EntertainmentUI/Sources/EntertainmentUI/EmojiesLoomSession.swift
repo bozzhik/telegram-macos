@@ -36,6 +36,7 @@ public final class EmojiesPanel {
     public private(set) var externalTopic: (title: String, iconColor: Int32)?
     public var closeCurrent: (() -> Void)?
     var onUpdate: ((Change) -> Void)?
+    weak var parentWindow: HandlerWindow?
     var carryReactions: (([StickerFrame]) -> [String: ReactionCarry])?
 
     public init(selectedItems: [EmojiesSectionRowItem.SelectedItem] = []) {
@@ -323,7 +324,7 @@ public final class EmojiesLoomSession: LoomBoundLibrary, LoomAppDataHost {
     }
 
     func setSearchFocused(_ focused: Bool, origin: LoomView?) {
-        (origin ?? view)?.handlerWindow?.setTyping(focused, over: context.window)
+        (origin ?? view)?.handlerWindow?.setTyping(focused, over: panel.parentWindow ?? context.window)
     }
 
     static func elementRectInWindow(_ elementId: String, call: LoomCall, target: PlatformWindow, requireHostWindow: Bool = false) -> CGRect? {
@@ -548,14 +549,10 @@ public final class EmojiesLoomSession: LoomBoundLibrary, LoomAppDataHost {
     }
 
     func mediaFile(for key: String) -> TelegramMediaFile? {
-        guard let spec = mediaSpec(for: key) else { return nil }
-        switch spec.kind {
-        case let .file(file, _):
-            return file
-        case let .item(item, _):
-            return fileResolver.file(for: item)
-        default:
-            return nil
+        switch mediaSpec(for: key)?.kind {
+        case let .file(file, _): return file
+        case let .item(item, _): return fileResolver.file(for: item)
+        default: return nil
         }
     }
 
@@ -568,29 +565,24 @@ public final class EmojiesLoomSession: LoomBoundLibrary, LoomAppDataHost {
             sources[source.fileId] = (source, view.convert(window.convertFromScreen(source.screenFrame), from: nil))
         }
         var carried: [String: ReactionCarry] = [:]
-        view.forEachDescendant { cell in
-            guard !sources.isEmpty, cell.style.id.hasPrefix("a."),
-                  let media = cell.layoutChildren.first(where: { $0.kind == .media }),
-                  case let .item(item, _)? = mediaSpec(for: media.style.image)?.kind,
-                  let (source, start) = sources[item.fileId],
-                  viewport.contains(view.rect(of: media)),
-                  let slot = view.layer(of: media),
-                  let hosted = hostedPool[hostedKey(for: media)], hosted.layer.superlayer === slot,
-                  let carry = hosted.carry(source, from: slot.convert(start, from: root), into: slot) else { return }
+        var cell = ""
+        for element in view.elements(where: { $0.kind == .media || $0.style.id.hasPrefix("a.") }, limit: .max) where !sources.isEmpty {
+            guard element.kind == .media else {
+                if cell.isEmpty || !element.style.id.hasPrefix(cell + ".") { cell = element.style.id }
+                continue
+            }
+            let frame = view.rect(of: element)
+            guard viewport.contains(frame), case let .item(item, _)? = mediaSpec(for: element.style.image)?.kind, let (source, start) = sources[item.fileId],
+                  let hosted = hostedPool[element.style.image], let slot = hosted.layer.superlayer, slot.convert(slot.bounds, to: root).intersects(frame),
+                  let carry = hosted.carry(source, from: slot.convert(start, from: root), into: slot) else { continue }
             sources[item.fileId] = nil
-            carried[cell.style.id] = carry
+            carried[cell] = carry
         }
         return carried
     }
 
-    private func hostedKey(for element: any LoomMediaSlot) -> String {
-        let image = element.image
-        guard panel.carryReactions != nil, let cell = element.containerId, cell.hasPrefix("a.") else { return image }
-        return image + ":" + cell
-    }
-
     func makeHostedLayer(for element: any LoomMediaSlot) -> LoomHostedLayer? {
-        let key = hostedKey(for: element)
+        let key = element.image
         let playback = playbackPlans[context.isLite(.emoji) ? 1 : 0]
         #if DEBUG
         logPlayerChurn()
@@ -631,19 +623,15 @@ public final class EmojiesLoomSession: LoomBoundLibrary, LoomAppDataHost {
     private var hostedEvictionCursor = 0
 
     private func evictHostedLayer(keeping key: String) {
-        let count = hostedPoolOrder.count
-        var index = hostedEvictionCursor < count ? hostedEvictionCursor : 0
-        for _ in 0 ..< count {
-            let candidate = hostedPoolOrder[index]
-            if candidate != key, let pooled = hostedPool[candidate], !isLive(pooled) {
-                hostedPool.removeValue(forKey: hostedPoolOrder.remove(at: index))
-                hostedEvictionCursor = index
-                return
-            }
-            index += 1
-            if index == count { index = 0 }
+        let count = hostedPoolOrder.count, start = hostedEvictionCursor < count ? hostedEvictionCursor : 0
+        hostedEvictionCursor = start
+        for step in 0 ..< count {
+            let index = (start + step) % count, candidate = hostedPoolOrder[index]
+            guard candidate != key, let pooled = hostedPool[candidate], !isLive(pooled) else { continue }
+            hostedPool.removeValue(forKey: hostedPoolOrder.remove(at: index))
+            hostedEvictionCursor = index
+            return
         }
-        hostedEvictionCursor = index
     }
 
     private var liveAncestors = Set<ObjectIdentifier>()
@@ -1177,7 +1165,7 @@ private final class EmojiesHostedLayer: LoomSlotLayer {
         sticker.isPlayable = false
         sticker.opacity = 0
         carriedLayer = carried
-        DispatchQueue.main.asyncAfter(deadline: .now() + ReactionPickerReveal.duration) { [weak self, weak carried] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + ReactionsWindowController.revealDuration) { [weak self, weak carried] in
             guard let self, let carried, self.carriedLayer === carried else { return }
             self.resumePickerPlayback()
         }

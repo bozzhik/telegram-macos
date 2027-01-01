@@ -1,5 +1,6 @@
-use super::{Input, MAX_PAGE, allowed, normalized, records};
+use super::{Input, MAX_PAGE, allowed, named_link_target, normalized, records};
 use crate::{Marks, escape};
+use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::ops::Range;
 
@@ -141,7 +142,7 @@ impl Reader<'_> {
                             item.html
                         )
                     }
-                    b'l' => item.html = linked(item.html, self.input.text()?),
+                    b'l' => item.html = linked(item.html, &named_link_target(self.input.text()?)),
                     b'L' => item.html = linked(item.html, &normalized(&item.text)),
                     b'a' => item.html = linked(item.html, &format!("mailto:{}", self.input.text()?)),
                     b'A' => item.html = linked(item.html, &format!("mailto:{}", item.text)),
@@ -282,23 +283,39 @@ impl Reader<'_> {
     fn table(&mut self) -> Option<Content> {
         let mut body = self.title()?;
         body.html.push_str("<table>\n");
-        for _ in 0..self.input.count()? {
+        let mut occupied = BTreeMap::new();
+        for y in 0..self.input.count()? {
             self.enter(0)?;
             body.html.push_str("<tr>\n");
             let mut row = String::new();
-            for index in 0..self.input.count()? {
+            let (mut previous, mut column) = (0, 0);
+            for _ in 0..self.input.count()? {
                 let tag = if self.input.flag()? { "th" } else { "td" };
                 write!(body.html, "<{tag}").ok()?;
-                for name in ["colspan", "rowspan"] {
-                    let span = i32::from_le_bytes(self.input.take()?);
+                let width = i32::from_le_bytes(self.input.take()?);
+                let height = i32::from_le_bytes(self.input.take()?);
+                for (name, span) in [("colspan", width), ("rowspan", height)] {
                     if span > 1 {
                         write!(body.html, " {name}=\"{span}\"").ok()?;
                     }
                 }
                 let cell = self.inline(0)?;
                 writeln!(body.html, ">{}</{tag}>", cell.html).ok()?;
-                if index != 0 {
-                    row.push('\t');
+                while let Some(&(next, until)) = occupied.get(&column) {
+                    if y >= until {
+                        break;
+                    }
+                    column = next;
+                }
+                let tabs = column - previous;
+                if tabs > self.remaining.checked_sub(body.html.len() + body.text.len() + row.len())? {
+                    return None;
+                }
+                row.extend(std::iter::repeat_n('\t', tabs));
+                previous = column;
+                column += width.clamp(1, 1000) as usize;
+                if height > 1 {
+                    occupied.insert(previous, (column, y + height.min(65_534) as u32));
                 }
                 row.push_str(&cell.text.replace('\n', " "));
             }

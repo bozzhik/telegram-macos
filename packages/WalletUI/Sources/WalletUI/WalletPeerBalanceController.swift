@@ -12,7 +12,7 @@ import LoomCore
 private final class WalletPeerBalanceSource {
     weak var view: PlatformHost?
     let frame: CGRect
-    private weak var slotHost: LoomView?
+    private weak var slotHost: (any LoomPageView)?
 
     init?(view: PlatformHost?) {
         guard let view, view.hostWindow != nil, !view.bounds.isEmpty else { return nil }
@@ -21,8 +21,8 @@ private final class WalletPeerBalanceSource {
     }
 
     func lift(_ active: Bool) {
-        if active { slotHost = view?.parentHost as? LoomView }
-        slotHost?.handle("balanceSlot", [.bool(active)])
+        if active { slotHost = view?.parentHost as? any LoomPageView }
+        _ = slotHost?.handleTaking("balanceSlot", [.bool(active)])
         if !active { slotHost = nil }
     }
 }
@@ -85,7 +85,7 @@ private final class WalletPeerBalanceFlight {
 
     private func animateIn() {
         modal?.view.layoutSubtreeIfNeeded()
-        modal?.screen.loomView?.layoutSubtreeIfNeeded()
+        modal?.screen.platformView?.layoutSubtreeIfNeeded()
         sourceVisible = measureSource(initial: true)
         animate(to: 1)
     }
@@ -133,7 +133,7 @@ private final class WalletPeerBalanceFlight {
 public func showWalletPeerBalance(context: any AccountContextProtocol, walletContext: WalletContext, peer: EnginePeer, morphSource: (() -> LoomHost?)? = nil, analyticsContext: AnalyticsContext) {
     let origin = Analytics.shared.captureContext(engine: context.engine, peerId: peer.id, inherited: analyticsContext)
     guard let base = (context as? LoomUIContextProviding)?.loomUI else { return }
-    let card = WalletCardSession(account: context.account)
+    let card = WalletCardSession()
     let media = WalletCardMedia(card: card, context: context, wallet: walletContext, peer: peer)
     let libraries = LoomLibraries.walletNavigation(context: context, wallet: walletContext, peer: peer, media: media)
     let id = "wallet.peerBalance"

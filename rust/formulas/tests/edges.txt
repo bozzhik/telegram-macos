@@ -282,3 +282,21 @@ a:b
 \\[ em]x
 \bold{v} = \begin{pmatrix} x \\ y \end{pmatrix}
 \|A\bold{v}\|^2 \le C^2\|\bold{v}\|^2
+\begin{gathered}a=b\\e=b+c\end{gathered}
+\begin{gathered}0.12x_1 + 0.1x_2 + 0.02x_3 = 0.05(x_1 + x_2 + x_3),\\ \implies \quad 0.07x_1 + 0.05x_2 - 0.03x_3 = 0.\end{gathered}
+\argmin_x f(x)
+\argmax_x f(x)
+L = \mathop{\text{lcm}}[a,b]
+\mathop{\star}_a^b
+\operatornamewithlimits{asin}\limits_y x
+\text{\textsterling 12 \textemdash{} 20\textdegree C}
+\text{caf\'{e}}
+\textnormal{units}
+{\small a}{\large b}{\Large c}
+\small AB \normalsize C
+A \xmapsto[f]{g} B
+\xlongequal{abc}
+\xhookrightarrow[below]{above}
+\xleftrightharpoons{abc}
+\xtwoheadrightarrow{abcdefghijklmnopqrstuvwxyz}
+(-5,-4),\allowbreak (-2,5),\allowbreak (-1,3),\allowbreak (1,-5),\allowbreak (3,2),\allowbreak (5,2).

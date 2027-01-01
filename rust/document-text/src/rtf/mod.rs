@@ -37,6 +37,7 @@ enum Destination {
     Exact,
     Instruction,
     ListMarker,
+    Shape,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -77,6 +78,14 @@ struct State {
     field: Option<usize>,
     owns: bool,
     picture: bool,
+    hidden: bool,
+    deleted: bool,
+}
+
+impl State {
+    fn unseen(&self) -> bool {
+        self.hidden || self.deleted
+    }
 }
 
 #[derive(Default)]
@@ -203,6 +212,12 @@ impl<F: FnMut(&[u8]) -> bool> Reader<'_, F> {
                         self.state.owns = false;
                     } else {
                         let inner = self.state;
+                        if inner.owns
+                            && inner.dest == Destination::Text
+                            && self.stack.last().is_some_and(|parent| parent.dest == Destination::Shape)
+                        {
+                            self.separate_text_box()?;
+                        }
                         self.state = self.stack.pop().ok_or(Refused)?;
                         self.starts_run = true;
                         if inner.dest == Destination::Fonts {
@@ -218,7 +233,7 @@ impl<F: FnMut(&[u8]) -> bool> Reader<'_, F> {
                     }
                 }
                 b'\\' => self.control()?,
-                _ if self.state.dest == Destination::Skip => {
+                _ if matches!(self.state.dest, Destination::Skip | Destination::Shape) => {
                     let control = |b| matches!(b, b'{' | b'}' | b'\\');
                     let head = rest.len().min(16);
                     let n = scan::find(&rest[..head], 0, control)
@@ -227,7 +242,7 @@ impl<F: FnMut(&[u8]) -> bool> Reader<'_, F> {
                     self.rest = &rest[n..];
                 }
                 0 | 10 | 13 => {}
-                32..=126 if self.state.dest == Destination::Text && self.skip == 0 && !self.pair => {
+                32..=126 if self.state.dest == Destination::Text && !self.state.unseen() && self.skip == 0 && !self.pair => {
                     self.append(b.into())?;
                     let stop = |c| !(32..=126).contains(&c) | matches!(c, b'{' | b'}' | b'\\');
                     let head = rest.len().min(16);
@@ -251,7 +266,11 @@ impl<F: FnMut(&[u8]) -> bool> Reader<'_, F> {
     fn link(&mut self) -> Option<usize> {
         let mut words = self.instruction.as_slice();
         let (kind, _) = field_part(&mut words)?;
-        let (address, switch) = field_part(&mut words)?;
+        let (mut address, mut switch) = field_part(&mut words)?;
+        while switch && ["\\o", "\\t"].iter().any(|name| address.eq_ignore_ascii_case(name)) {
+            field_part(&mut words)?;
+            (address, switch) = field_part(&mut words)?;
+        }
         if switch || address.is_empty() || kind.to_uppercase() != "HYPERLINK" {
             return None;
         }
@@ -282,7 +301,7 @@ impl<F: FnMut(&[u8]) -> bool> Reader<'_, F> {
     }
 
     fn character(&mut self, b: u8) -> Result<(), Refused> {
-        if self.state.dest == Destination::Skip {
+        if matches!(self.state.dest, Destination::Skip | Destination::Shape) {
             return Ok(());
         }
         if self.skip > 0 {
@@ -355,7 +374,7 @@ impl<F: FnMut(&[u8]) -> bool> Reader<'_, F> {
 
     fn unit(&mut self, u: u16) -> Result<(), Refused> {
         match self.state.dest {
-            Destination::Skip => {}
+            Destination::Skip | Destination::Shape => {}
             Destination::Instruction => {
                 if self.instruction.len() < 16384 {
                     self.instruction.push(u)
@@ -385,7 +404,7 @@ impl<F: FnMut(&[u8]) -> bool> Reader<'_, F> {
                 }
             }
             Destination::Text | Destination::ListMarker => {
-                if u == 0 || self.sanitized && u == 0xfffc {
+                if u == 0 || self.sanitized && u == 0xfffc || self.state.unseen() {
                     return Ok(());
                 }
                 let u = if matches!(u, 0x00b7 | 0xf0b7)
@@ -471,8 +490,15 @@ impl<F: FnMut(&[u8]) -> bool> Reader<'_, F> {
 
     fn newline(&mut self) -> Result<(), Refused> {
         self.append(10)?;
-        if self.state.dest == Destination::Text {
+        if self.state.dest == Destination::Text && !self.state.unseen() {
             self.end_paragraph()?
+        }
+        Ok(())
+    }
+
+    fn separate_text_box(&mut self) -> Result<(), Refused> {
+        if !self.text.is_empty() && !self.text.ends_with(['\n', '\u{2028}', '\u{000c}']) {
+            self.newline()?;
         }
         Ok(())
     }
@@ -536,6 +562,18 @@ impl<F: FnMut(&[u8]) -> bool> Reader<'_, F> {
         self.state.owns = true
     }
     fn perform(&mut self, word: &[u8], value: Option<i32>, marked: bool) -> Result<(), Refused> {
+        if self.state.dest == Destination::Shape {
+            match word {
+                b"shptxt" => {
+                    self.enter(Destination::Text);
+                    self.separate_text_box()?;
+                }
+                b"shpinst" => {}
+                _ if marked || word == b"sp" => self.enter(Destination::Skip),
+                _ => {}
+            }
+            return Ok(());
+        }
         let v = value.unwrap_or(0);
         let on = value != Some(0);
         match word {
@@ -567,6 +605,9 @@ impl<F: FnMut(&[u8]) -> bool> Reader<'_, F> {
                 self.end_paragraph()?;
             }
             b"listtext" | b"pntext" if self.state.dest == Destination::Text => self.enter(Destination::ListMarker),
+            b"shpinst" if self.state.dest == Destination::Text && !self.state.unseen() => {
+                self.enter(Destination::Shape)
+            }
             b"stylesheet" | b"info" | b"pict" | b"header" | b"headerl" | b"headerr" | b"headerf" | b"footer"
             | b"footerl" | b"footerr" | b"footerf" | b"footnote" | b"listtext" | b"pntext" | b"object" | b"comment"
             | b"nonshppict" | b"sp" | b"falt" | b"panose" | b"xe" | b"tc" | b"ftnsep" | b"ftnsepc" | b"aftnsep"
@@ -639,7 +680,11 @@ impl<F: FnMut(&[u8]) -> bool> Reader<'_, F> {
                         if word == b"cpg" { page } else { page.and_then(CodePage::for_charset) }.map(CodePage::new);
                 }
             }
+            b"v" => self.state.hidden = on,
+            b"deleted" => self.state.deleted = on,
             b"plain" => {
+                self.state.hidden = false;
+                self.state.deleted = false;
                 self.state.style = Style { link: self.state.style.link, font: self.default_font, ..Style::default() }
             }
             b"fs" => self.state.style.size = value.unwrap_or(24),

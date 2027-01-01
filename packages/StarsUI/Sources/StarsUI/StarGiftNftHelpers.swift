@@ -5,41 +5,25 @@ import TelegramTheme
 import TelegramContext
 import InputDataUI
 import CurrencyFormat
-import LoomCore
-import LoomUI
+import LoomApp
 import LoomTelegram
 import SwiftSignalKit
 
 extension StarGift.UniqueGift.Attribute.Rarity {
-    public var badgeText: String {
+    fileprivate var badge: (text: String, color: PlatformColor?) {
         switch self {
         case let .permille(value):
             let isWhole = value > 0 && value % 10 == 0
             let percent = String(format: isWhole ? "%.0f%%" : "%.1f%%", locale: SystemLanguage.formats, Double(max(value, 1)) / 10)
-            return value == 0 ? "<" + percent : percent
+            return (value == 0 ? "<" + percent : percent, nil)
         case .rare:
-            return L.gift.uniqueRarityRare
+            return (L.gift.uniqueRarityRare, PlatformColor(0x25A3B9))
         case .epic:
-            return L.gift.uniqueRarityEpic
+            return (L.gift.uniqueRarityEpic, PlatformColor(0xAF52DE))
         case .legendary:
-            return L.gift.uniqueRarityLegendary
+            return (L.gift.uniqueRarityLegendary, PlatformColor(0xD57E32))
         case .uncommon:
-            return L.gift.uniqueRarityUncommon
-        }
-    }
-
-    public var badgeColor: PlatformColor? {
-        switch self {
-        case .permille:
-            return nil
-        case .rare:
-            return PlatformColor(0x25A3B9)
-        case .epic:
-            return PlatformColor(0xAF52DE)
-        case .legendary:
-            return PlatformColor(0xD57E32)
-        case .uncommon:
-            return PlatformColor(0x22B447)
+            return (L.gift.uniqueRarityUncommon, PlatformColor(0x22B447))
         }
     }
 }
@@ -51,7 +35,7 @@ extension ProfileGiftsContext.State.StarGift {
 }
 
 extension StarGift.UniqueGift.Attribute {
-    private var details: (name: String, file: TelegramMediaFile?, rarity: Rarity, heading: (id: String, title: () -> String)?) {
+    fileprivate var details: (name: String, file: TelegramMediaFile?, rarity: Rarity, heading: (id: String, title: () -> String)?) {
         switch self {
         case let .model(name, file, rarity, _): return (name, file, rarity, ("model", { L.gift.uniqueModel }))
         case let .pattern(name, file, rarity): return (name, file, rarity, ("pattern", { L.gift.uniqueSymbol }))
@@ -66,21 +50,17 @@ extension StarGift.UniqueGift.Attribute {
     var tableHeading: (id: String, title: () -> String)? { details.heading }
 }
 
-public func makeStarGiftAttributesFooter(gift: StarGift.UniqueGift, includeValue: Bool = true) -> ModalAlertData.Footer {
-    .table(id: "footer", rows: transferAttributeRows(gift: gift, includeValue: includeValue))
-}
-
-func transferAttributeRows(gift unique: StarGift.UniqueGift, includeValue: Bool) -> [ModalAlertData.TableRow] {
-    var rows = unique.attributes.compactMap { attribute -> ModalAlertData.TableRow? in
-        guard let kind = attribute.tableHeading else { return nil }
-        let rarity = attribute.rarity
-        return .init(title: kind.title(), value: attribute.name, badge: .init(text: rarity.badgeText, color: rarity.badgeColor))
+func giftAttributeRows(_ unique: StarGift.UniqueGift) -> Value {
+    var rows = unique.attributes.compactMap { attribute -> Value? in
+        guard case let (name, _, rarity, kind?) = attribute.details else { return nil }
+        let badge = rarity.badge
+        return ["title": .string(kind.title()), "value": .string(name), "badge": .string(badge.text), "badgeColor": .optionalString(badge.color?.loomSRGBHex)]
     }
 
-    if let valueAmount = unique.valueAmount, let currency = unique.valueCurrency, includeValue {
-        rows.append(.init(title: L.starGift.valueRowLabel, value: formatCurrencyAmount(valueAmount, currency: currency)))
+    if let valueAmount = unique.valueAmount, let currency = unique.valueCurrency {
+        rows.append(["title": .string(L.starGift.valueRowLabel), "value": .string(formatCurrencyAmount(valueAmount, currency: currency))])
     }
-    return rows
+    return .list(rows)
 }
 
 public struct GiftPinnedInfo: Equatable {
@@ -120,6 +100,6 @@ func giftColorFilter() -> Value {
     return ["saturation": .double(filter.saturation), "tint": filter.tint.map { .int(Int($0)) } ?? .null]
 }
 
-func giftPeerAvatars(context: any AccountContextProtocol, fallback: LoomImageSource? = nil, placeholderFont: @escaping (CGSize) -> LoomFont = { _ in .avatar(.text) }) -> any LoomPeerAvatarSource {
-    LoomPeerAvatars.make(account: context.account, fallback: fallback ?? (context as? LoomUIContextProviding)?.loomImages, placeholderFont: placeholderFont)
+func giftPeerAvatars(context: any AccountContextProtocol) -> any LoomPeerAvatarSource {
+    LoomPeerAvatars.make(account: context.account, fallback: (context as? LoomUIContextProviding)?.loomImages)
 }
