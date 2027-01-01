@@ -24,7 +24,7 @@ public struct ChatMediaSendFlightSource {
 
     public init?(view: PlatformHost, rect: NSRect, sourceLayer: LoomHostLayer?, isOwnLayer: Bool = false, capture: @autoclosure () -> LoomPixelImage?) {
         guard let window = view.hostWindow, rect.width >= 1, rect.height >= 1 else { return nil }
-        var image = GifPlayerBuffer.snapshot(for: sourceLayer)
+        var image = GifPreviewPlaybackLayer.snapshot(for: sourceLayer)
         if image == nil, !isOwnLayer, let sourceLayer {
             image = LoomLayerSnapshot.image(of: sourceLayer)
         }
@@ -61,7 +61,7 @@ public final class ChatMediaSendFlight: ChatSendFlight {
         launch(source, mediaId: mediaId)
     }
 
-    public func launch(from view: LoomView, rect: CGRect) {
+    public func launch(from view: any LoomPageView, rect: CGRect) {
         guard let source = ChatMediaSendFlightSource(view: view, rect: rect, sourceLayer: view.layer, isOwnLayer: true, capture: view.snapshotPicture(in: rect)) else { return }
         launch(source)
     }

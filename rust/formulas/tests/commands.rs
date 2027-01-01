@@ -57,6 +57,144 @@ fn is_near(first: f64, second: f64) -> bool {
 }
 
 #[test]
+fn allowbreak_keeps_coordinates_drawable_without_adding_space_or_a_line() {
+    let source = concat!(
+        r"(-5,-4),\allowbreak (-2,5),\allowbreak (-1,3),",
+        r"\allowbreak (1,-5),\allowbreak (3,2),\allowbreak (5,2)."
+    );
+    let expected = "(-5,-4),(-2,5),(-1,3),(1,-5),(3,2),(5,2).";
+    let font = font();
+    for mode in [Mode::Display, Mode::Text] {
+        let [found, plain] = [source, expected].map(|latex| render(latex, &font, 20.0, mode, &[]).unwrap());
+        assert_eq!(found.letters, plain.letters);
+        let [found, plain] = [found, plain].map(|layout| layout.drawing.unwrap());
+        assert_eq!([found.width, found.ascent, found.descent], [plain.width, plain.ascent, plain.descent]);
+        assert_eq!(found.text_places, plain.text_places);
+        assert_eq!(found.shapes.len(), plain.shapes.len());
+    }
+    assert!(read_for_authoring(source).is_some());
+    assert_eq!(refused(r"\text{a\allowbreak b}"), ErrorCode::InvalidCommand);
+}
+
+#[test]
+fn optimization_operators_are_upright_and_put_limits_below_in_display() {
+    let formula = r"\argmin_x f(x)";
+    let font = font();
+    let [display, inline] = [Mode::Display, Mode::Text].map(|mode| {
+        let layout = render(formula, &font, 20.0, mode, &[]).unwrap();
+        assert!(layout.foreign.is_empty());
+        layout.drawing.unwrap()
+    });
+    assert!(display.descent > inline.descent);
+    assert!(display.width < inline.width);
+    assert!(words(formula).contains("arg\u{2006}min"));
+    assert_same(r"\operatornamewithlimits{argmin}_x", r"\operatorname*{argmin}_x");
+    for name in ["argmax", "injlim", "projlim", "plim", "varlimsup", "varliminf"] {
+        assert!(drawn(&format!(r"\{name}_x")).descent > 0.0, "{name}");
+    }
+}
+
+#[test]
+fn mathop_preserves_its_body_and_obeys_explicit_limits() {
+    let font = font();
+    let body = r"L = \mathop{\text{lcm}}[a,b]";
+    assert!(words(body).contains("lcm"));
+    assert_eq!(lines(r"\mathop{\frac{1}{n}}").len(), 1);
+    let [beside, below, beside_again] = [
+        r"\mathop{\text{lcm}}_{i=1}",
+        r"\mathop{\text{lcm}}\limits_{i=1}",
+        r"\mathop{\text{lcm}}\limits\nolimits_{i=1}",
+    ]
+    .map(|latex| render(latex, &font, 20.0, Mode::Text, &[]).unwrap().drawing.unwrap());
+    assert!(below.descent > beside.descent);
+    assert_eq!([beside.width, beside.descent], [beside_again.width, beside_again.descent]);
+}
+
+#[test]
+fn text_commands_keep_units_escapes_and_accented_letters() {
+    assert_eq!(words(r"\text{\textsterling 12 \textemdash{} 20\textdegree C}"), "\u{A3}12 \u{2014} 20\u{B0}C");
+    assert_eq!(words(r"\text{\textbackslash{}\textbraceleft{}x\textbraceright{}}"), r"\{x}");
+    assert_eq!(words(r"\text{caf\'{e}}"), "cafe");
+    assert!(!signs(r"\text{caf\'{e}}").is_empty());
+    assert_eq!(lines(r"\text{a \(\frac a b\) c}").len(), 1);
+    assert_eq!(lines(r"\fbox{Hi there!}").len(), 4);
+    assert_eq!(words(r"\emph{\emph{one} ok}"), "one \u{1D45C}\u{1D458}");
+    assert_eq!(refused(r"\text{\textunknown}"), ErrorCode::InvalidCommand);
+}
+
+#[test]
+fn size_declarations_end_at_their_group_and_keep_separate_runs() {
+    let layout = laid_out(r"1{\small 2{\Large 3}4}5{\tiny 6}\Huge 7");
+    let sizes: Vec<_> = layout
+        .drawing
+        .unwrap()
+        .shapes
+        .into_iter()
+        .filter_map(|shape| match shape {
+            Shape::Text { size, .. } => Some(size),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(sizes.len(), 7);
+    for (actual, expected) in sizes.into_iter().zip([20.0, 18.0, 28.8, 18.0, 20.0, 10.0, 49.76]) {
+        assert!(is_near(actual, expected), "{actual} {expected}");
+    }
+    assert_same(r"{\it AaBb}", r"\mathit{AaBb}");
+    assert_same(r"{\tt AaBb123}", r"\mathtt{AaBb123}");
+}
+
+#[test]
+fn labeled_arrows_have_their_own_glyphs_and_two_centered_labels() {
+    let names = [
+        "xleftarrow",
+        "xrightarrow",
+        "xLeftarrow",
+        "xRightarrow",
+        "xleftrightarrow",
+        "xLeftrightarrow",
+        "xmapsto",
+        "xhookleftarrow",
+        "xhookrightarrow",
+        "xlongequal",
+        "xleftharpoonup",
+        "xleftharpoondown",
+        "xrightharpoonup",
+        "xrightharpoondown",
+        "xleftrightharpoons",
+        "xrightleftharpoons",
+        "xtofrom",
+        "xtwoheadleftarrow",
+        "xtwoheadrightarrow",
+    ];
+    let mut glyphs = std::collections::BTreeSet::new();
+    for name in names {
+        let layout = laid_out(&format!(r"\{name}[g]{{abc}}"));
+        assert!(!layout.pieces.is_empty() && layout.pieces.iter().all(|piece| piece.glyph != 0), "{name}");
+        let drawing = layout.drawing.unwrap();
+        let [upper, lower, arrow, ..] = &drawing.shapes[..] else { panic!("{name}") };
+        let (Shape::Text { at: upper, .. }, Shape::Text { at: lower, .. }, Shape::Sign { at: arrow, .. }) =
+            (upper, lower, arrow)
+        else {
+            panic!("{name}")
+        };
+        assert!(upper.y > arrow.y && arrow.y > lower.y, "{name}");
+        assert!(is_near(drawing.width / 2.0 - upper.x, drawn("abc").width * 0.7 / 2.0), "{name}");
+        assert!(glyphs.insert(layout.pieces.iter().map(|piece| piece.glyph).collect::<Vec<_>>()), "{name}");
+    }
+}
+
+#[test]
+fn labeled_arrows_grow_to_fit_long_labels_without_stretching_the_heads() {
+    for name in ["xrightarrow", "xmapsto", "xlongequal", "xhookrightarrow"] {
+        let short = laid_out(&format!(r"\{name}{{x}}"));
+        let long = laid_out(&format!(r"\{name}[abcdefghijklmnop]{{x}}"));
+        assert!(long.pieces.len() > short.pieces.len(), "{name}");
+        assert!(long.drawing.unwrap().width > short.drawing.unwrap().width * 2.0, "{name}");
+    }
+    assert!(!signs(r"\overset{p}{\xmapsto{f}}").is_empty());
+}
+
+#[test]
 fn a_script_without_a_base_is_drawn_whole() {
     let alone = drawn("7");
     for latex in ["_7", "{}_7", "\\,_7", "^7", "{}^7", "{}^7_7"] {

@@ -3,6 +3,7 @@ import LoomCore
 import LoomCompiler
 import LoomTelegram
 import LoomUI
+import SwiftSignalKit
 import TelegramTheme
 import TelegramContext
 @testable import InputDataUI
@@ -150,9 +151,8 @@ final class LoomScreenRegistryTests: XCTestCase {
         XCTAssertEqual(modal.screen.titleText, "v1!")
         XCTAssertEqual(modal.screen.meta["width"], 500)
         XCTAssertTrue(modal.screen.host() === session)
-        let element = try XCTUnwrap(modal.screen.loomView?.element(id: "summary"))
-        XCTAssertEqual(element.style.text, "v1:7:critical")
-        modal.screen.loomView?.runtime.perform(action: try XCTUnwrap(element.style.onTap), on: element)
+        XCTAssertEqual(modal.screen.platformView?.shownTexts, ["v1:7:critical"])
+        XCTAssertEqual(modal.screen.platformView?.press("v1:7:critical"), true)
         XCTAssertEqual(installed, 1)
         modal.modal?.dismiss(.noneDelayed(duration: 0))
         wait(for: [closed], timeout: 1)
@@ -178,7 +178,7 @@ final class LoomScreenRegistryTests: XCTestCase {
             }) as? LoomScreenController)
             XCTAssertTrue(controller.isEmbeddedPage)
             controller.loadViewIfNeeded(CGRect(x: 0, y: 0, width: 320, height: 180))
-            XCTAssertEqual(controller.loomView?.visualStyle(ofElement: "tag")?.text, "from-session")
+            XCTAssertEqual(controller.platformView?.shownTexts, ["from-session"])
             controller.finish(.int(7))
             XCTAssertEqual(results, ["attach", "finish:7", "caller:7"])
             XCTAssertEqual(parent.events, [])
@@ -186,16 +186,28 @@ final class LoomScreenRegistryTests: XCTestCase {
         XCTAssertNil(released)
     }
 
+    func testARequestEndsAsSoonAsItsPageStartsToClose() throws {
+        let (window, libraries, environment) = interface(), previous = (InputDataUIHooks.mainWindow, InputDataUIHooks.loomEnvironment)
+        defer { InputDataUIHooks.install(mainWindow: previous.0, loomEnvironment: previous.1) }
+        InputDataUIHooks.install(mainWindow: { window }, loomEnvironment: { _ in environment })
+        libraries.implementAsync("ui.checkSecret") { args, call in call.ownerScreen?.checkSecret(args.first?.text ?? "", call: call) }
+        var ended: [String] = []
+        let check: (String) -> Signal<Never, String> = { _ in Signal { _ in ActionDisposable { ended.append("password") } } }
+        let page = try XCTUnwrap(LoomScreens.present("input.password", environment: environment, for: window, native: ["check": check]))
+        page.screen.handle("primary")
+        page.close()
+        XCTAssertEqual(ended, ["password"])
+        _ = LoomAlertsBackend.presentProgress(window, cancellable: true, cancelOnDismiss: true) { ended.append("spinner") }
+        try XCTUnwrap(LoomDocumentModal.presented.last).close()
+        XCTAssertEqual(ended, ["password", "spinner"])
+    }
+
     private func interface() -> (window: Window, libraries: LoomLibraries, environment: LoomUIEnvironment) {
         let window = UITestBootstrap.window(420, 300, titled: true, key: true)
         addTeardownBlock { window.close() }
         let libraries = LoomTelegramLibraries.registry()
         LoomInterfaceActions.install(libraries, host: LoomInterfaceHost(window: { _ in window }, account: { _ in nil }, menu: { _ in (LoomUIContext(theme: .light, localize: { $0 }), nil) }, opens: { id, _ in id == "test.registry.taken" }))
-        let environment = LoomUIEnvironment {
-            var context = LoomUIContext(theme: .light, localize: { $0 })
-            context.libraries = libraries
-            return context
-        }
+        let environment = LoomUIEnvironment { var context = LoomUIContext(theme: .light, localize: { $0 }); context.libraries = libraries; return context }
         return (window, libraries, environment)
     }
 
@@ -247,7 +259,7 @@ final class LoomScreenRegistryTests: XCTestCase {
                 list.handle("open", [.string("test.registry.details")])
                 let modal = try XCTUnwrap(LoomModals.controllers(in: window).last as? LoomScreenModal)
                 _ = modal.screen.view
-                XCTAssertEqual(modal.screen.loomView?.element(id: "name")?.style.text, "Laptop")
+                XCTAssertEqual(modal.screen.platformView?.shownTexts, ["Laptop"])
                 modal.screen.handle(event)
                 #if !os(macOS)
                 window.sendEvent(UITestBootstrap.event(.mouseDown, in: window))

@@ -264,13 +264,12 @@ final class PeerInfoHeaderBinding<Context: AccountContextProtocol>: PeerInfoHead
 
     init(page: PeerInfoLoomPage) {
         self.page = page
-        giftOrbit.attachSticker = { [weak self] in $0.superview = self?.page?.screen?.view }
         giftOrbit.musicLighting = { [weak self] night, scene in
             guard let self, let page = self.page, let view = page.profileOwner as? PeerInfoView<Context>, let root = view.page?.view, let pageView = page.screen?.view else { return }
             let origin = root.convert(NSPoint(x: self.block.minX, y: self.block.minY - page.liveDocumentOffset.y), from: pageView)
             view.setProfileMusicLighting(night: night, scene: scene.merging(["x": .double(Double(origin.x)), "y": .double(Double(origin.y)), "zoom": .double(Double(page.backingScaleFactor))]) { $1 })
         }
-        giftOrbit.openGift = { [weak self] context, peer, _, gift, giftsContext, morph in
+        giftOrbit.openGift = { [weak self] context, peer, gift, giftsContext, morph in
             guard let self, let page = self.page, let window = page.window,
                   let controller = LoomScreens.modal("stars.gift.nft", context: context, native: ["peer": peer, "profileGift": gift, "giftsContext": giftsContext as Any]) else { return }
             LoomScreens.present(controller, for: window, source: .region { [weak page] in
@@ -324,7 +323,7 @@ final class PeerInfoHeaderBinding<Context: AccountContextProtocol>: PeerInfoHead
             if args.first?.asString == "story" { item.openPeerStory() }
             else if args.first?.asString == "gallery" { openAvatarGallery(item) }
         case "headerAvatarMenu":
-            guard let page = item.scrollHost, let view = page.screen?.loomView, let event = Platform.current.input.currentEvent else { return }
+            guard let page = item.scrollHost, let view = page.screen?.platformView, let event = Platform.current.input.currentEvent else { return }
             LoomMenuHost.show("peer.info.avatar.menu", bundle: .module, data: ["mode": "story"], event: event, for: view, account: item.context) { [weak self, weak item] id in
                 if id == "photo", let item { self?.openAvatarGallery(item) }
             }

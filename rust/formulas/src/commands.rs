@@ -9,6 +9,11 @@ pub(crate) enum Command {
     Length { in_braces: bool },
     Style(LineStyle),
     Font { style: FontStyle, keeps_spaces: bool },
+    FontDeclaration(FontStyle),
+    Size(u16),
+    InlineMath,
+    Emphasis,
+    TextBox,
     Accent(Mark),
     Colored,
     Fraction(Option<LineStyle>),
@@ -19,6 +24,9 @@ pub(crate) enum Command {
     Ket,
     BraKet,
     OperatorName { limits: bool },
+    MathOperator,
+    ProbabilityLimit,
+    LimitWithLine { above: bool },
     Root,
     Left,
     Right,
@@ -38,11 +46,12 @@ pub(crate) enum Command {
     End,
     OverSet,
     UnderSet,
-    Arrow(char),
+    Arrow { character: char, minimum: u16 },
     BinaryMod,
     ParenthesizedMod,
     Not,
     Limits(bool),
+    AllowBreak,
     LineBreak,
     CarriageReturn,
 }
@@ -189,6 +198,8 @@ const OPERATORS: &[(bool, &[(&str, &str)])] = &[
     ]),
     (true, &[
         ("lim", "lim"), ("limsup", "lim sup"), ("liminf", "lim inf"), ("max", "max"), ("min", "min"), ("sup", "sup"),
+        ("argmin", "arg\u{2006}min"), ("argmax", "arg\u{2006}max"),
+        ("injlim", "inj\u{2006}lim"), ("projlim", "proj\u{2006}lim"),
         ("inf", "inf"), ("det", "det"), ("Pr", "Pr"), ("gcd", "gcd"), ("prod", "\u{220F}"), ("coprod", "\u{2210}"),
         ("sum", "\u{2211}"), ("bigwedge", "\u{22C0}"), ("bigvee", "\u{22C1}"), ("bigcap", "\u{22C2}"),
         ("bigcup", "\u{22C3}"), ("bigodot", "\u{2A00}"), ("bigoplus", "\u{2A01}"), ("bigotimes", "\u{2A02}"),
@@ -209,6 +220,7 @@ const ALIASES: &[(&str, &str)] = &[
     ("restriction", "upharpoonright"), ("Doteq", "doteqdot"), ("leadsto", "rightsquigarrow"), ("hdots", "ldots"),
     ("mathellipsis", "ldots"), ("dotsi", "cdots"), ("adots", "iddots"), ("Colon", "dblcolon"),
     ("colonequals", "coloneq"), ("doublecap", "Cap"), ("doublecup", "Cup"), ("intop", "int"), ("bold", "mathbf"),
+    ("operatornamewithlimits", "operatorname*"),
 ];
 
 #[rustfmt::skip]
@@ -234,10 +246,49 @@ const FONTS: &[(&str, FontStyle)] = &[
     ("mathfrak", FontStyle::Fraktur), ("frak", FontStyle::Fraktur), ("mathbb", FontStyle::Blackboard),
     ("mathbfit", FontStyle::BoldItalic), ("bm", FontStyle::BoldItalic), ("boldsymbol", FontStyle::BoldItalic),
     ("text", FontStyle::Roman),
+    ("textnormal", FontStyle::Roman), ("textmd", FontStyle::Roman), ("textup", FontStyle::Roman),
 ];
 
 #[rustfmt::skip]
+const TEXT_SIGNS: &[(&str, char)] = &[
+    ("textdollar", '$'), ("textsterling", '\u{A3}'), ("textdegree", '\u{B0}'),
+    ("textasciitilde", '~'), ("textasciicircum", '^'), ("textbackslash", '\\'),
+    ("textbar", '|'), ("textbardbl", '\u{2016}'), ("textbraceleft", '{'), ("textbraceright", '}'),
+    ("textdagger", '\u{2020}'), ("textdaggerdbl", '\u{2021}'), ("textellipsis", '\u{2026}'),
+    ("textemdash", '\u{2014}'), ("textendash", '\u{2013}'), ("textgreater", '>'), ("textless", '<'),
+    ("textquotedblleft", '\u{201C}'), ("textquotedblright", '\u{201D}'),
+    ("textquoteleft", '\u{2018}'), ("textquoteright", '\u{2019}'), ("textregistered", '\u{AE}'),
+    ("textunderscore", '_'), ("sect", '\u{A7}'), ("i", '\u{131}'), ("j", '\u{237}'),
+];
+
+#[rustfmt::skip]
+const TEXT_ACCENTS: &[(&str, Mark)] = &[
+    ("'", Mark::Acute), ("\x60", Mark::Grave), ("^", Mark::Hat), ("~", Mark::Tilde),
+    ("=", Mark::Bar), (".", Mark::Dot), ("\"", Mark::DoubleDot), ("u", Mark::Breve),
+    ("v", Mark::Check), ("r", Mark::Ring), ("H", Mark::DoubleAcute),
+];
+
+pub(crate) fn text_command(name: &str) -> Option<Command> {
+    if name == "(" {
+        return Some(Command::InlineMath);
+    }
+    if let Some((_, character)) = TEXT_SIGNS.iter().find(|(command, _)| *command == name) {
+        return Some(Command::Sign(Kind::Ordinary, *character));
+    }
+    TEXT_ACCENTS.iter().find(|(command, _)| *command == name).map(|(_, mark)| Command::Accent(*mark))
+}
+
+#[rustfmt::skip]
 const OTHERS: &[(&str, Command)] = &[
+    ("tiny", Command::Size(500)), ("sixptsize", Command::Size(600)), ("scriptsize", Command::Size(700)),
+    ("footnotesize", Command::Size(800)), ("small", Command::Size(900)), ("normalsize", Command::Size(1000)),
+    ("large", Command::Size(1200)), ("Large", Command::Size(1440)), ("LARGE", Command::Size(1728)),
+    ("huge", Command::Size(2074)), ("Huge", Command::Size(2488)),
+    ("it", Command::FontDeclaration(FontStyle::Italic)), ("sf", Command::FontDeclaration(FontStyle::SansSerif)),
+    ("tt", Command::FontDeclaration(FontStyle::Typewriter)),
+    ("emph", Command::Emphasis),
+    ("fbox", Command::TextBox),
+    ("lq", Command::Sign(Kind::Ordinary, '\u{2018}')), ("rq", Command::Sign(Kind::Ordinary, '\u{2019}')),
     (",", Command::Space(3)), ("thinspace", Command::Space(3)), (">", Command::Space(4)), ("medspace", Command::Space(4)),
     (";", Command::Space(5)), ("\u{37E}", Command::Space(5)), ("thickspace", Command::Space(5)), ("!", Command::Space(-3)),
     ("negthinspace", Command::Space(-3)), ("enspace", Command::Space(9)), ("quad", Command::Space(18)),
@@ -265,6 +316,8 @@ const OTHERS: &[(&str, Command)] = &[
     ("brace", Command::Over { has_rule: false, brackets: Brackets::Curly }),
     ("bra", Command::Bra), ("ket", Command::Ket), ("braket", Command::BraKet),
     ("operatorname", Command::OperatorName { limits: false }), ("operatorname*", Command::OperatorName { limits: true }),
+    ("mathop", Command::MathOperator), ("plim", Command::ProbabilityLimit),
+    ("varlimsup", Command::LimitWithLine { above: true }), ("varliminf", Command::LimitWithLine { above: false }),
     ("sqrt", Command::Root), ("left", Command::Left), ("right", Command::Right),
     ("big", Command::Sized { size: DelimiterSize::Big, closes: false }),
     ("Big", Command::Sized { size: DelimiterSize::Bigger, closes: false }),
@@ -292,10 +345,28 @@ const OTHERS: &[(&str, Command)] = &[
     ("tag", Command::Tag), ("label", Command::Label), ("nonumber", Command::NoNumber), ("notag", Command::NoNumber),
     ("substack", Command::SubStack), ("begin", Command::Begin), ("end", Command::End),
     ("overset", Command::OverSet), ("stackrel", Command::OverSet), ("underset", Command::UnderSet),
-    ("xrightarrow", Command::Arrow('\u{27F6}')), ("xleftarrow", Command::Arrow('\u{27F5}')),
+    ("xrightarrow", Command::Arrow { character: '\u{2192}', minimum: 1469 }),
+    ("xleftarrow", Command::Arrow { character: '\u{2190}', minimum: 1469 }),
+    ("xRightarrow", Command::Arrow { character: '\u{21D2}', minimum: 1526 }),
+    ("xLeftarrow", Command::Arrow { character: '\u{21D0}', minimum: 1526 }),
+    ("xleftrightarrow", Command::Arrow { character: '\u{2194}', minimum: 1750 }),
+    ("xLeftrightarrow", Command::Arrow { character: '\u{21D4}', minimum: 1750 }),
+    ("xmapsto", Command::Arrow { character: '\u{21A6}', minimum: 1500 }),
+    ("xhookleftarrow", Command::Arrow { character: '\u{21A9}', minimum: 1080 }),
+    ("xhookrightarrow", Command::Arrow { character: '\u{21AA}', minimum: 1080 }),
+    ("xleftharpoonup", Command::Arrow { character: '\u{21BC}', minimum: 888 }),
+    ("xleftharpoondown", Command::Arrow { character: '\u{21BD}', minimum: 888 }),
+    ("xrightharpoonup", Command::Arrow { character: '\u{21C0}', minimum: 888 }),
+    ("xrightharpoondown", Command::Arrow { character: '\u{21C1}', minimum: 888 }),
+    ("xleftrightharpoons", Command::Arrow { character: '\u{21CB}', minimum: 1750 }),
+    ("xrightleftharpoons", Command::Arrow { character: '\u{21CC}', minimum: 1750 }),
+    ("xtofrom", Command::Arrow { character: '\u{21C4}', minimum: 1750 }),
+    ("xlongequal", Command::Arrow { character: '=', minimum: 888 }),
+    ("xtwoheadleftarrow", Command::Arrow { character: '\u{219E}', minimum: 888 }),
+    ("xtwoheadrightarrow", Command::Arrow { character: '\u{21A0}', minimum: 888 }),
     ("bmod", Command::BinaryMod), ("pmod", Command::ParenthesizedMod), ("not", Command::Not),
     ("limits", Command::Limits(true)), ("nolimits", Command::Limits(false)),
-    ("\\", Command::LineBreak), ("cr", Command::CarriageReturn),
+    ("allowbreak", Command::AllowBreak), ("\\", Command::LineBreak), ("cr", Command::CarriageReturn),
 ];
 
 struct Names<T: Copy + 'static, const COUNT: usize, const SLOTS: usize> {

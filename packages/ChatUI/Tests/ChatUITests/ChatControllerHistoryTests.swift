@@ -568,7 +568,7 @@ extension ChatHistoryMediaModeTests {
         }
         XCTAssertEqual(chat.ids, [1, 2, 3])
         let player = APSingleResourceController(context: chat.context, wrapper: APSingleWrapper(resource: LocalFileMediaResource(fileId: 1), name: nil, performer: nil, duration: nil, id: 1), streamable: false), page = try XCTUnwrap(InstantVideoPIP(player, context: chat.context).loadPage()), film = page.view, content = try XCTUnwrap(chat.window.contentHost)
-        film.frame = content.bounds; content.attachSlot(film, below: nil); page.handle("show", [.bool(false)]); page.loomView?.updateNow()
+        film.frame = content.bounds; content.attachSlot(film, below: nil); page.handle("show", [.bool(false)]); page.platformView?.updateNow()
         XCTAssertEqual([CGPoint(x: 480, y: 230), CGPoint(x: 100, y: 500)].map { chat.window.host(at: film.convert($0, to: nil))?.isWithin(film) }, [true, false])
     }
 
@@ -969,11 +969,11 @@ extension ChatHistoryMediaModeTests {
     }
 
     func testSearchLandsOnATopicMessageMissingFromTheStoredHistory() throws {
-        let chat = try makeChat(), forum = channel(54, .group(.init(flags: [])), flags: .isForum, rights: .all)
+        let elsewhere = try makeChat(), chat = try makeChat(), forum = channel(54, .group(.init(flags: [])), flags: .isForum, rights: .all)
         func id(_ id: Int32) -> EngineMessage.Id { EngineMessage.Id(peerId: forum.id, namespace: cloud, id: id) }
-        chat.seed([forum, boris], (1 ... 300).map { message($0, in: forum, from: boris, thread: 2) })
-        let missing = try XCTUnwrap(chat.write { $0.getMessage(id(40)) }), deleted = try XCTUnwrap(chat.write { $0.getMessage(id(60)) })
-        chat.delete(forum, [40])
+        elsewhere.seed([forum, boris], [message(40, in: forum, from: boris, thread: 2)])
+        chat.seed([forum, boris], (1 ... 300).filter { $0 != 40 }.map { message($0, in: forum, from: boris, thread: 2) })
+        let missing = try XCTUnwrap(elsewhere.write { $0.getMessage(id(40)) }), deleted = try XCTUnwrap(chat.write { $0.getMessage(id(60)) })
         chat.open(forum, topic: 2, mode: .thread(mode: .topic(origin: id(2))))
         chat.chat.genericView.searchInteractions.jump(EngineMessage(missing), nil)
         chat.assertReachesAndSettles("\(chat.shown)", within: 5) { chat.shown.contains(40) }

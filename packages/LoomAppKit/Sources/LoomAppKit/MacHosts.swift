@@ -15,13 +15,13 @@ extension Window: DocumentWindow, DialogWindow, CallWindow, FirstMouseWindow, Ma
         setFrame(frame, display: true)
         if let window { order(.below, relativeTo: window.windowNumber) } else { makeKeyAndOrderFront(nil) }
     }
-    public func claimsDrag(_ view: LoomView, at point: CGPoint, within rect: CGRect) -> Bool { claimWindowDragHit(for: view, atLocal: point, within: rect) }
+    public func claimsDrag(_ view: any LoomPageView, at point: CGPoint, within rect: CGRect) -> Bool { claimWindowDragHit(for: view, atLocal: point, within: rect) }
 }
 
 extension PassThroughWindow: FloatingOverlayWindow {}
 
 extension CompanionWindow: OverlayWindow {
-    public func show(_ view: LoomView) { contentView = view }
+    public func show(_ view: any LoomPageView) { contentView = view }
 }
 
 extension MenuPanelWindow: PopupWindow {
@@ -80,7 +80,7 @@ extension LoomHostedSpritePipeline: SpriteProgram {
     func popupPanel(_ rect: CGRect, holding owner: AnyObject?) -> PlatformWindow { MenuPanelWindow(popup: rect, holding: owner) }
     func overlayWindow(over host: HandlerWindow, margin: CGFloat) -> OverlayWindow? { (host as? Window).map { CompanionWindow(over: $0, margin: margin) } }
     func documentWindow(name: String, title: String, size: CGSize, minimum: CGSize) -> DocumentWindow { Window.makeDocumentWindow(name: name, title: title, size: size, minimum: minimum) }
-    func dialogWindow(_ content: LoomView, title: String, background: PlatformColor, isDark: Bool) -> DialogWindow { Window.makeDialogWindow(content, title: title, background: background, isDark: isDark) }
+    func dialogWindow(_ content: any LoomPageView, title: String, background: PlatformColor, isDark: Bool) -> DialogWindow { Window.makeDialogWindow(content, title: title, background: background, isDark: isDark) }
     func pickerWindow(_ content: LoomScreenHost, name: String, size: CGSize) -> HandlerWindow { Window.makePickerWindow(content, name: name, size: size) }
     func callWindow(_ rect: CGRect, minimum: CGSize, name: String, appearance: PlatformAppearance) -> CallWindow { Window.makeCallWindow(rect: rect, minSize: minimum, name: name, appearance: appearance) }
     func floatingOverlay(frame: CGRect, title: String) -> FloatingOverlayWindow { PassThroughWindow(frame: frame, title: title) }
@@ -167,11 +167,6 @@ extension LoomHostedSpritePipeline: SpriteProgram {
     }
 
     func pressRegions(_ regions: [LoomHostedSubviewPressRegion], in view: LoomView) { view.hostedSubviewPressRegions = regions }
-
-    func protectFromCapture(_ view: LoomView, element id: String, _ enabled: Bool) {
-        guard let layer = view.attachmentLayer(id: id) else { return }
-        Platform.current.captureProtection.setProtected(enabled, for: .layer(layer, width: Double(layer.bounds.width), height: Double(layer.bounds.height)))
-    }
 
     func onAccessibility(_ view: LoomView, press: @escaping () -> Bool, showMenu: @escaping () -> Bool) {
         view.hostAccessibilityActions = [

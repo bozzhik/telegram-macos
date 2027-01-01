@@ -8,7 +8,7 @@ public protocol HostProvider: AnyObject {
     func popupPanel(_ rect: CGRect, holding owner: AnyObject?) -> PlatformWindow
     func overlayWindow(over host: HandlerWindow, margin: CGFloat) -> OverlayWindow?
     func documentWindow(name: String, title: String, size: CGSize, minimum: CGSize) -> DocumentWindow
-    func dialogWindow(_ content: LoomView, title: String, background: PlatformColor, isDark: Bool) -> DialogWindow
+    func dialogWindow(_ content: any LoomPageView, title: String, background: PlatformColor, isDark: Bool) -> DialogWindow
     func pickerWindow(_ content: LoomScreenHost, name: String, size: CGSize) -> HandlerWindow
     func galleryWindow(_ frame: CGRect, title: String, on screen: PlatformScreen?) -> StageWindow
     func playbackWindow(_ frame: CGRect, on screen: PlatformScreen, routingKeysTo parent: HandlerWindow?) -> StageWindow
@@ -25,7 +25,6 @@ public protocol HostProvider: AnyObject {
     func transitionEnd(of host: LoomPlatformView, from now: CFTimeInterval) -> CFTimeInterval
     func beforeCommit(order: Int, idle: Bool, _ action: @escaping () -> Void) -> () -> Void
     func protectFromCapture(_ host: LoomHost, _ enabled: Bool)
-    func protectFromCapture(_ view: LoomView, element id: String, _ enabled: Bool)
     func stage(_ view: LoomView, springPivot: @escaping (String, LoomPlatformView) -> CGPoint?)
     func pressRegions(_ regions: [LoomHostedSubviewPressRegion], in view: LoomView)
     func morphLayer(of host: PlatformHost) -> LoomHostLayer?
