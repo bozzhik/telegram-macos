@@ -62,6 +62,19 @@ pub enum LineStyle {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Limits {
+    Side,
+    Display,
+    AboveBelow,
+}
+
+impl Limits {
+    pub(crate) fn stack_in(self, style: LineStyle) -> bool {
+        self == Self::AboveBelow || (self == Self::Display && style == LineStyle::Display)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Alignment {
     Left,
     Center,
@@ -134,6 +147,7 @@ pub enum Mark {
     Breve,
     Dot,
     DoubleDot,
+    DoubleAcute,
     TripleDot,
     Ring,
     Check,
@@ -156,6 +170,7 @@ impl Mark {
             Mark::Breve => '\u{306}',
             Mark::Dot => '\u{307}',
             Mark::DoubleDot => '\u{308}',
+            Mark::DoubleAcute => '\u{30B}',
             Mark::TripleDot => '\u{20DB}',
             Mark::Ring => '\u{30A}',
             Mark::Check => '\u{30C}',
@@ -221,8 +236,9 @@ pub struct TableId(pub(crate) u32);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Content {
     Text(Span),
-    Operator { name: Span, limits: bool },
-    Stack { base: List, spacing: i8, limits: bool },
+    Operator { name: Span, limits: Limits },
+    Stack { base: List, spacing: i8, limits: Limits },
+    Arrow { character: char, minimum: u16 },
     Fraction { numerator: List, denominator: List, has_rule: bool, brackets: Brackets, continued: Option<Alignment> },
     Radical { radicand: List, degree: Option<List> },
     Inner { list: List, left: Delimiter, right: Delimiter, size: DelimiterSize },
@@ -243,6 +259,7 @@ pub enum Content {
 pub struct Atom {
     pub kind: Kind,
     pub font: FontStyle,
+    pub(crate) scaled_size: u16,
     pub content: Content,
     pub superscript: Option<List>,
     pub subscript: Option<List>,
@@ -251,7 +268,15 @@ pub struct Atom {
 
 impl Atom {
     pub(crate) fn new(kind: Kind, content: Content) -> Self {
-        Self { kind, font: FontStyle::Default, content, superscript: None, subscript: None, rest: List::EMPTY }
+        Self {
+            kind,
+            font: FontStyle::Default,
+            scaled_size: 0,
+            content,
+            superscript: None,
+            subscript: None,
+            rest: List::EMPTY,
+        }
     }
 
     pub(crate) fn has_scripts(&self) -> bool {

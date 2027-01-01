@@ -35,7 +35,7 @@ impl<'a> Painter<'a> {
         let index = self.path[spot.depth - 1];
         let element = &self.tree.elements()[index];
         reach.left = reach.left.checked_sub(16 + element.cost as usize)?;
-        if spot.look.own.filter.is_some() || matches!(element.kind, Kind::Image | Kind::Text) {
+        if spot.look.own.filter.is_some() || element.kind == Kind::Image || element.kind.is_text() {
             return None;
         }
         if !element.kind.is_shape() {
@@ -53,7 +53,8 @@ impl<'a> Painter<'a> {
         self.trace(spot, false);
         let sides = spot.matrix.across.iter().chain(&spot.matrix.down).fold(0.0, |sum, side| sum + side.abs());
         let stroke = if look.stroke.is_some() { f64::from(look.width).max(0.0) / 2.0 } else { 0.0 };
-        let far = stroke * f64::from(look.miter_limit).max(LEAST_MITER) * sides;
+        let spread = if look.own.keeps_stroke_width { self.pixel } else { sides };
+        let far = stroke * f64::from(look.miter_limit).max(LEAST_MITER) * spread;
         for point in self.outline.points.as_chunks::<2>().0 {
             let point = spot.matrix.point(point.map(f64::from));
             if !point.iter().all(|side| (side.abs() + far).is_finite()) {

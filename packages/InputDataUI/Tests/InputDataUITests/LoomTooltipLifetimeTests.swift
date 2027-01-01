@@ -1,6 +1,4 @@
 import ColorPalette
-import LoomCore
-import LoomUI
 import TelegramTheme
 import TelegramUtils
 import XCTest
@@ -46,7 +44,7 @@ final class LoomTooltipLifetimeTests: XCTestCase {
         XCTAssertEqual(tooltips.count, 1)
         let next = theme.colors.isDark ? dayClassicPalette : nightAccentPalette
         telegramUpdateTheme(original.withUpdatedColors(next), animated: false)
-        XCTAssertEqual((tooltips.first as? LoomView)?.theme.colors["tooltip"], next.background.cgColor)
+        XCTAssertEqual((tooltips.first as? any LoomPageView)?.theme.colors["tooltip"], next.background.cgColor)
         waitForDismissal()
         XCTAssertNotNil(anchors[0].window)
     }

@@ -30,7 +30,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 pub(super) const DEPTH: usize = 64;
-const TOLERANCE: f64 = 0.04;
+pub(super) const TOLERANCE: f64 = 0.04;
 const WORK_OF_AN_ELEMENT: usize = 16;
 
 pub struct Painter<'a> {
@@ -38,9 +38,11 @@ pub struct Painter<'a> {
     pub(super) canvas: Box<Canvas>,
     pub(super) outline: line::Lines,
     pub(super) path: Vec<usize>,
-    lines: Lines,
+    pub(super) lines: Lines,
     dashes: Lines,
     pieces: Contours,
+    pub(super) pixel: f64,
+    pub(super) layer: Affine,
     tiles: HashMap<TileKey, Rc<TexturePixels>>,
     pub(super) stops: HashMap<usize, KeptStops>,
     pub(super) kept: Kept,
@@ -149,15 +151,11 @@ impl<'a> Painter<'a> {
         leaves_out_filters: bool,
     ) -> Result<(Image, Stats), Error> {
         let canvas = Canvas::new(size.map(|side| f64::from(side) * scale), limits)?;
-        let mut painter = Self::new(tree, canvas);
+        let mut painter = Self::new(tree, Box::new(canvas));
         painter.fonts = TypeCase::new(fonts);
         painter.pictures = Pictures::new(pictures);
         painter.leaves_out_filters = leaves_out_filters;
-        let mut spot = Spot::new(Look::PLAIN, Affine::scaled(scale), size);
-        if let Some(frame) = frame {
-            painter.fit(&mut spot, frame, size, 0);
-        }
-        painter.paint(0, &spot);
+        painter.paint_viewport(frame, size, scale);
         painter.canvas.finish()
     }
 
@@ -172,16 +170,21 @@ impl<'a> Painter<'a> {
         pictures: Option<&'a dyn PictureReader>,
     ) -> Result<(), Error> {
         let canvas = Canvas::new_probe(size.map(|side| f64::from(side) * scale), limits)?;
-        let mut painter = Self::new(tree, canvas);
+        let mut painter = Self::new(tree, Box::new(canvas));
         painter.fonts = TypeCase::new(fonts);
         painter.pictures = Pictures::new(pictures);
         painter.leaves_out_filters = false;
+        painter.paint_viewport(frame, size, scale);
+        Ok(())
+    }
+
+    pub(super) fn paint_viewport(&mut self, frame: Option<&Frame>, size: [f32; 2], scale: f64) {
+        self.pixel = scale;
         let mut spot = Spot::new(Look::PLAIN, Affine::scaled(scale), size);
         if let Some(frame) = frame {
-            painter.fit(&mut spot, frame, size, 0);
+            self.fit(&mut spot, frame, size, 0);
         }
-        painter.paint(0, &spot);
-        Ok(())
+        self.paint(0, &spot);
     }
 
     pub(super) fn picture_extent(
@@ -201,7 +204,7 @@ impl<'a> Painter<'a> {
         leaves_out_filters: bool,
     ) -> Result<Option<Bounds>, Error> {
         let canvas = Canvas::new([1.0; 2], Limits::PICTURE)?;
-        let mut painter = Self::new(tree, canvas);
+        let mut painter = Self::new(tree, Box::new(canvas));
         painter.fonts = TypeCase::new(fonts);
         painter.pictures = Pictures::with_flag(pictures, has_pictures);
         painter.leaves_out_filters = leaves_out_filters;
@@ -211,15 +214,17 @@ impl<'a> Painter<'a> {
         Ok(bounds)
     }
 
-    fn new(tree: &'a Tree, canvas: Canvas) -> Self {
+    pub(super) fn new(tree: &'a Tree, canvas: Box<Canvas>) -> Self {
         Self {
             tree,
-            canvas: Box::new(canvas),
+            canvas,
             outline: line::Lines::new(Memory::of(0)),
             path: Vec::new(),
             lines: Lines::new(),
             dashes: Lines::new(),
             pieces: Contours::new(),
+            pixel: 1.0,
+            layer: Affine::IDENTITY,
             tiles: HashMap::new(),
             stops: HashMap::new(),
             kept: Kept::default(),
@@ -231,7 +236,7 @@ impl<'a> Painter<'a> {
 
     #[cfg(test)]
     pub(super) fn for_test(tree: &'a Tree, canvas: Canvas, fonts: &'a dyn FontReader) -> Self {
-        let mut painter = Self::new(tree, canvas);
+        let mut painter = Self::new(tree, Box::new(canvas));
         painter.fonts = TypeCase::new(Some(fonts));
         painter
     }
@@ -313,7 +318,7 @@ impl<'a> Painter<'a> {
     fn apart<Result>(&mut self, index: usize, draw: impl FnOnce(&mut Self) -> Option<Result>) -> Option<Result> {
         match self.kind(index) {
             Kind::Image => self.attempt(draw),
-            Kind::Text => {
+            kind if kind.is_text() => {
                 let depth = self.canvas.depth();
                 let outer = self.canvas.budget.aside()?;
                 let result = draw(self);
@@ -337,7 +342,7 @@ impl<'a> Painter<'a> {
         if part.count > 0 {
             self.draw_part(&mut part);
         } else if !part.spot.is_clip
-            && (!part.children.is_empty() || part.spot.look.own.filter.is_some() && self.kind(index) != Kind::Text)
+            && (!part.children.is_empty() || part.spot.look.own.filter.is_some() && !self.kind(index).is_text())
         {
             self.attempt(|painter| {
                 painter.draw_part(&mut part);
@@ -349,7 +354,12 @@ impl<'a> Painter<'a> {
 
     #[inline(never)]
     fn part(&mut self, index: usize, parent: &Spot<'a>) -> Option<Box<Part<'a>>> {
-        let spot = self.enter(index, parent)?;
+        let mut spot = self.enter(index, parent)?;
+        if index == 0 {
+            let shade = Shade::solid(spot.look.own.background, 1.0);
+            self.paint_texture(self.canvas.corners(), &shade, parent);
+            spot.look.own.is_isolated |= self.tree.has_blends && shade.is_visible();
+        }
         let children = self.children(&spot);
         let mut part = Box::new(Part {
             spot,
@@ -388,7 +398,7 @@ impl<'a> Painter<'a> {
 
     fn add_inks(&mut self, index: usize, part: &mut Part<'a>) {
         let kind = self.kind(index);
-        if kind == Kind::Text {
+        if kind.is_text() {
             if self.fonts.has_reader() {
                 if let Some(line) = self.build_line(&part.spot) {
                     part.count = 2;
@@ -549,7 +559,7 @@ impl<'a> Painter<'a> {
     pub(super) fn filter_bounds(&mut self, spot: &Spot<'a>) -> Option<Rect> {
         let children = self.children(spot);
         if children.is_empty() {
-            if self.kind_at(spot) == Kind::Text && self.fonts.has_reader() {
+            if self.kind_at(spot).is_text() && self.fonts.has_reader() {
                 return self.text_filter_bounds(spot);
             }
             let rect: Rect = self.bounds(spot)?.into();
@@ -559,10 +569,12 @@ impl<'a> Painter<'a> {
             } else {
                 0.0
             };
+            let (line, kept) =
+                if look.own.keeps_stroke_width { (0.0, self.kept_reach(line, &self.layer)) } else { (line, 0.0) };
             let Some(markers) = self.marker_reach(spot) else {
                 return Some(Rect::EVERYTHING);
             };
-            return Some(rect.grown(line.max(markers * 1.5) * spot.matrix.scale()));
+            return Some(rect.grown((line.max(markers * 1.5) * spot.matrix.scale()).max(kept)));
         }
         let mut bounds: Option<Rect> = None;
         for child in children {
@@ -750,13 +762,15 @@ impl<'a> Painter<'a> {
         let kind = self.kind(self.path[spot.depth - 1]);
         let is_shape = kind.is_shape();
         let has_stroke = (is_shape || kind == Kind::Text) && look.stroke.is_some_and(|stroke| !stroke.is_none());
-        let reach = if has_stroke { f64::from(look.width) / if is_shape { 2.0 } else { 1.0 } } else { 0.0 };
+        let width = f64::from(look.width);
+        let width = if look.own.keeps_stroke_width { self.kept_reach(width, &spot.matrix) } else { width };
+        let reach = if has_stroke { width / if is_shape { 2.0 } else { 1.0 } } else { 0.0 };
         let low = [left, top].map(|side| f64::from(side) - reach);
         let high = [right, bottom].map(|side| f64::from(side) + reach);
         let shape = ClipShape::parse(text, low, high, look.font_size)?;
         let attributes = shape.attributes.iter().map(|(name, value)| (*name, value.as_bytes()));
         trace(shape.kind, attributes, spot.view, look.font_size, false, &mut self.outline).ok()?;
-        self.flatten(TOLERANCE / spot.matrix.scale(), 16);
+        self.flatten::<false>(TOLERANCE / spot.matrix.scale(), 16, 0);
         self.place(false, &spot.matrix);
         self.veil(if shape.is_even_odd { Rule::EvenOdd } else { Rule::NonZero }, spot.veil.as_deref())
     }
@@ -773,7 +787,7 @@ impl<'a> Painter<'a> {
         if kind == Kind::Image {
             return self.picture_bounds(index, spot);
         }
-        if kind == Kind::Text {
+        if kind.is_text() {
             if self.fonts.has_reader() {
                 return self.text_bounds(spot);
             }
@@ -834,7 +848,9 @@ impl<'a> Painter<'a> {
         if !matches!(kind, Kind::Mask | Kind::Marker | Kind::Pattern)
             && let Some(matrix) = spot.look.own.matrix
         {
-            spot.matrix = Affine::from(matrix).followed_by(&spot.matrix);
+            let [x, y] = spot.look.own.origin;
+            let turned = Matrix::moved(-x, -y).followed_by(&matrix).followed_by(&Matrix::moved(x, y));
+            spot.matrix = Affine::from(turned).followed_by(&spot.matrix);
         }
         let font_size = spot.look.font_size;
         let length = |value: Option<&[u8]>, whole| {
@@ -851,6 +867,16 @@ impl<'a> Painter<'a> {
         if kind == Kind::Use {
             spot.matrix = step().followed_by(&spot.matrix);
             spot.room = sides.map(attribute);
+        } else if kind == Kind::ForeignObject {
+            let room = [0, 1].map(|axis| length(attribute(sides[axis]), parent.view[axis]).unwrap_or(0.0));
+            if spot.is_clip || !room.iter().all(|side| side.is_finite() && *side > 0.0) {
+                return None;
+            }
+            spot.matrix = step().followed_by(&spot.matrix);
+            if !spot.look.own.overflows {
+                spot.set_window(room);
+            }
+            spot.view = room;
         } else if index != 0 && matches!(kind, Kind::Svg | Kind::Symbol) {
             let room = [0, 1].map(|axis| {
                 let side = parent.room[axis].or_else(|| attribute(sides[axis]));
@@ -879,11 +905,12 @@ impl<'a> Painter<'a> {
         let kept = &mut self.kept;
         let index = path[spot.depth - 1];
         let kind_of = |index: usize| tree.elements()[index].kind;
+        let is_drawn = |child: &usize| kind_of(*child).is_drawn() || tree.elements()[*child].has_xhtml_label;
         match kind_of(index) {
             Kind::Use => {
                 let is_drawn = |&target: &usize| {
                     kept.asks(target);
-                    !path.contains(&target) && (kind_of(target).is_drawn() || kind_of(target) == Kind::Symbol)
+                    !path.contains(&target) && (is_drawn(&target) || kind_of(target) == Kind::Symbol)
                 };
                 return tree.link(index).filter(is_drawn).into_iter().collect();
             }
@@ -901,7 +928,6 @@ impl<'a> Painter<'a> {
         if !self.canvas.budget.allows(tree.children(index).count()) {
             return Vec::new();
         }
-        let is_drawn = |child: &usize| kind_of(*child).is_drawn();
         if kind_of(index) == Kind::Switch {
             let is_known =
                 |&child: &usize| !tree.elements()[child].is_conditional && kind_of(child) != Kind::ForeignObject;
@@ -940,7 +966,7 @@ impl<'a> Painter<'a> {
         }
     }
 
-    fn flatten(&mut self, tolerance: f64, work_of_a_point: usize) {
+    pub(super) fn flatten<const IS_LIMITED: bool>(&mut self, tolerance: f64, work_of_a_point: usize, mut room: usize) {
         let Self { lines, outline, canvas, .. } = self;
         lines.clear();
         if !tolerance.is_finite() {
@@ -949,6 +975,18 @@ impl<'a> Painter<'a> {
         for path in &outline.paths {
             let (points, _) = outline.points[path.points.clone()].as_chunks::<2>();
             let point = |index: usize| points[index].map(f64::from);
+            let mut fits = |points: usize| {
+                if !IS_LIMITED {
+                    return true;
+                }
+                let Some(left) = room.checked_sub(points) else { return false };
+                room = left;
+                true
+            };
+            if !fits(1) {
+                canvas.budget.refuse();
+                return;
+            }
             if !canvas.budget.allows_points(1) {
                 return;
             }
@@ -957,6 +995,10 @@ impl<'a> Painter<'a> {
             for index in (1..points.len()).step_by(3) {
                 let end = point(index + 2);
                 let bend = Bend::new(start, point(index), point(index + 1), end, tolerance);
+                if !fits(bend.parts()) {
+                    canvas.budget.refuse();
+                    return;
+                }
                 if !canvas.budget.allows_lines(bend.parts() * work_of_a_point) {
                     return;
                 }
@@ -1017,7 +1059,7 @@ impl<'a> Painter<'a> {
         }
         let tolerance = TOLERANCE / spot.matrix.scale();
         if !inks.is_empty() || bounds.is_some() {
-            self.flatten(tolerance, work_of_a_point);
+            self.flatten::<false>(tolerance, work_of_a_point, 0);
         }
         for &ink in inks {
             let Some(source) = marker::source(ink.paint, spot, bounds) else {
@@ -1039,29 +1081,82 @@ impl<'a> Painter<'a> {
         }
     }
 
+    pub(super) fn kept_reach(&self, width: f64, matrix: &Affine) -> f64 {
+        let Some(back) = matrix.inverse() else { return 0.0 };
+        width * self.pixel * back.across.iter().chain(&back.down).fold(0.0, |sum, side| sum + side.abs())
+    }
+
     fn paint_ink(&mut self, spot: &Spot, ink: Ink, tolerance: f64, rule: Rule, shade: &Shade) {
-        if ink.is_stroke {
-            self.stroke(&spot.look, tolerance);
+        let mut matrix = spot.matrix;
+        if ink.is_stroke && spot.look.own.keeps_stroke_width {
+            if spot.matrix.inverse().is_none() {
+                return;
+            }
+            matrix = Affine::scaled(self.pixel);
+            let own = spot.matrix.followed_by(&Affine::scaled(self.pixel.recip()));
+            let moved = moved(&self.lines, &own);
+            let lines = std::mem::replace(&mut self.lines, moved);
+            self.stroke(spot, TOLERANCE / self.pixel);
+            self.lines = lines;
+        } else if ink.is_stroke {
+            self.stroke(spot, tolerance);
         }
-        self.place(ink.is_stroke, &spot.matrix);
+        self.place(ink.is_stroke, &matrix);
         self.canvas.paint(&self.pieces, rule, shade, spot.veil.as_deref());
     }
 
-    fn stroke(&mut self, look: &Look, tolerance: f64) {
+    pub(super) fn declared_path_length(&self, index: usize) -> Option<f32> {
+        self.tree
+            .attribute(index, Name::PathLength)
+            .and_then(|value| std::str::from_utf8(value).ok()?.trim().parse::<f32>().ok())
+            .filter(|length| length.is_finite() && *length >= 0.0)
+    }
+
+    fn dash_scale(&mut self, spot: &Spot) -> Option<f64> {
+        let index = self.path[spot.depth - 1];
+        let declared = self.declared_path_length(index);
+        let Some(declared) = declared.filter(|_| self.kind(index).is_shape()) else { return Some(1.0) };
+        if declared == 0.0 {
+            return Some(0.0);
+        }
+        let mut length = 0.0;
+        for line in self.lines.iter() {
+            let points = line.points;
+            if !self.canvas.budget.allows(points.len()) {
+                return None;
+            }
+            let segments = points.windows(2).map(|pair| [pair[0], pair[1]]);
+            let closing = line.is_closed.then(|| [points[points.len() - 1], points[0]]);
+            for [from, to] in segments.chain(closing) {
+                let (dx, dy) = (to[0] - from[0], to[1] - from[1]);
+                length += (dx * dx + dy * dy).sqrt();
+            }
+        }
+        Some(if length.is_finite() && length > 0.0 { length / f64::from(declared) } else { 1.0 })
+    }
+
+    fn stroke(&mut self, spot: &Spot, tolerance: f64) {
+        let look = &spot.look;
+        let scale = if look.dashes.is_some() { self.dash_scale(spot) } else { Some(1.0) };
         let Self { lines, dashes, pieces, canvas, .. } = self;
         pieces.clear();
-        if let Some(sizes) = &look.dashes {
+        let Some(scale) = scale else { return };
+        let lines = if let Some(sizes) = &look.dashes
+            && scale > 0.0
+        {
             dashes.clear();
             for line in lines.iter() {
-                if !dash(line, sizes, f64::from(look.dash_offset), dashes, |count| match count {
+                if !dash(line, sizes, f64::from(look.dash_offset), scale, dashes, |count| match count {
                     Step::Part => canvas.budget.allows(1),
                     Step::Point => canvas.budget.allows_points(1),
                 }) {
                     return;
                 }
             }
-        }
-        let lines = if look.dashes.is_some() { dashes } else { lines };
+            dashes
+        } else {
+            lines
+        };
         let (cap, join) = (Cap::from(i32::from(look.cap)), Join::from(i32::from(look.join)));
         let stroke = Stroke::new(f64::from(look.width), f64::from(look.miter_limit), cap, join, tolerance);
         for line in lines.iter() {
@@ -1072,6 +1167,23 @@ impl<'a> Painter<'a> {
             }
         }
     }
+}
+
+fn moved(lines: &Lines, matrix: &Affine) -> Lines {
+    let mut moved = Lines::new();
+    for line in lines.iter() {
+        for (index, (&point, &is_inside_curve)) in line.points.iter().zip(line.inside_curve).enumerate() {
+            if index == 0 {
+                moved.start(matrix.point(point));
+            } else {
+                moved.line(matrix.point(point), is_inside_curve);
+            }
+        }
+        if line.is_closed {
+            moved.close();
+        }
+    }
+    moved
 }
 
 fn cover(part: &mut Part, veil: Option<Sheet>) -> bool {
@@ -1088,21 +1200,29 @@ enum Step {
     Point,
 }
 
-fn dash(line: Line, sizes: &[f64], offset: f64, dashes: &mut Lines, mut allows: impl FnMut(Step) -> bool) -> bool {
-    let sum = sizes.iter().fold(0.0, |sum, size| sum + size);
-    let mut left = offset % sum;
+fn dash(
+    line: Line,
+    sizes: &[f64],
+    offset: f64,
+    scale: f64,
+    dashes: &mut Lines,
+    mut allows: impl FnMut(Step) -> bool,
+) -> bool {
+    let size = |part: usize| sizes[part] * scale;
+    let sum = sizes.iter().fold(0.0, |sum, size| sum + size) * scale;
+    let mut left = (offset * scale) % sum;
     if left < 0.0 {
         left += sum;
     }
     let mut part = 0;
-    while left > 0.0 && left >= sizes[part] {
+    while left > 0.0 && left >= size(part) {
         if !allows(Step::Part) {
             return false;
         }
-        left -= sizes[part];
+        left -= size(part);
         part = (part + 1) % sizes.len();
     }
-    left = sizes[part] - left;
+    left = size(part) - left;
     let mut is_open = part % 2 == 0;
     if is_open {
         dashes.start(line.points[0]);
@@ -1126,7 +1246,7 @@ fn dash(line: Line, sizes: &[f64], offset: f64, dashes: &mut Lines, mut allows: 
             }
             is_open = !is_open;
             part = (part + 1) % sizes.len();
-            left = sizes[part];
+            left = size(part);
         }
         left -= rest;
         if is_open {

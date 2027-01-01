@@ -268,7 +268,10 @@ public final class AIFloatingAssistant {
         didSet { scheduleRefresh() }
     }
     private var finishSwap: (() -> Void)?
-    private var swapTimeline: LoomEmbeddedScreen?
+    private lazy var swapTimeline = (context as? LoomUIContextProviding).flatMap {
+        LoomEmbeddedScreen(AIFloatingAssistant.swapSource, environment: $0.loomUI, account: nil, frame: CGRect(x: 0, y: 0, width: 1, height: 1),
+                           automaticallyUpdatesAppearance: false, prefetchImages: false, rendersInitially: false)
+    }
     private var refreshScheduled = false
     private var avatarCache: [Int64: LoomPixelImage] = [:]
     private var duckSlot: (content: LoomView, renderer: AIDuckChatBubbleRenderer)?
@@ -1134,7 +1137,7 @@ public final class AIFloatingAssistant {
             return overlayPlace(screenRect: value.frame, cornerRadius: value.cornerRadius)
         case let .window(value):
             guard overlay != nil, host != nil, let hovered = value.view.hostWindow, hovered !== window else { return .init(value) }
-            let screenRect = value.contextTarget != nil && !value.rect.isEmpty ? hovered.convertToScreen(value.rect) : hovered.frame
+            let screenRect = value.contextWindow != nil && !value.rect.isEmpty ? hovered.convertToScreen(value.rect) : hovered.frame
             return overlayPlace(screenRect: screenRect, cornerRadius: value.cornerRadius)
         }
     }
@@ -1159,14 +1162,13 @@ public final class AIFloatingAssistant {
             view: hostView,
             cornerRadius: dropTarget.cornerRadius,
             conversationKey: dropTarget.conversationKey ?? key,
-            contextTarget: dropTarget,
+            contextWindow: dropTarget.window,
             attach: { [weak self] contents in
                 contents.attachment = AIAssistantAttachment(
                     key: key,
                     title: dropTarget.title,
                     chipLabel: dropTarget.chipLabel,
                     symbol: dropTarget.symbol,
-                    zone: dropTarget.zone,
                     context: dropTarget.contextSummary,
                     commands: [
                         AIAssistantAttachment.Command(text: "detach", description: L.aiFloating.assistantDetachFrom(dropTarget.chipLabel), run: { [weak self, weak contents] in
@@ -1272,7 +1274,7 @@ public final class AIFloatingAssistant {
         if phase != .waiting, let place = highlightPlace(target) {
             if let highlight {
                 highlight.follow(place)
-            } else if let highlight = AIFloatingMessageHighlight(place, context: context) {
+            } else if let environment = (context as? LoomUIContextProviding)?.loomUI, let highlight = AIFloatingMessageHighlight(place, environment: environment, account: context) {
                 self.highlight = highlight
                 bubble.setEagerness(1)
                 Platform.current.haptics.perform(.alignment, performanceTime: .now)
@@ -1347,11 +1349,9 @@ public final class AIFloatingAssistant {
         if target.peer == nil, chats.store.conversation(contents.conversationId)?.title == AIAssistantConversations.defaultTitle {
             chats.rename(contents.conversationId, title: target.title)
         }
-        if let ctxTarget = target.contextTarget {
-            contextDropController.attachDirectly(ctxTarget)
-            if let docked = ctxTarget.window {
-                syncPositionToDockedWindow(docked)
-            }
+        if let docked = target.contextWindow {
+            contextDropController.attach(to: docked)
+            syncPositionToDockedWindow(docked)
         }
         present(contents)
         target.attach(contents)
@@ -2112,20 +2112,20 @@ public final class AIFloatingAssistant {
         let front = forward ? incoming.view : old.view
         let back = forward ? old.view : incoming.view
         let clicked = overlay.map { front.point($0.pointerLocation, fromHost: nil) } ?? NSPoint(x: bounds.midX, y: bounds.midY)
-        let timeline = makeSwapTimeline()?.view
+        let timeline = swapTimeline
         let reveal = SwapReveal(x: Double(clicked.x), y: Double(clicked.y), width: Double(bounds.width), height: Double(bounds.height), forward: forward).loomValue
         var finished = false
-        let finish = { [weak self, weak incoming, weak timeline] in
+        let finish = { [weak self, weak incoming] in
             guard !finished else { return }
             finished = true
             if let incoming {
-                timeline?.stopMirroringKeyframes(onto: incoming.view)
+                incoming.view.removeKeyframes()
             }
             if oldContents !== self?.contents {
                 oldContents.screenContext = nil
                 oldContents.floatingWindow = nil
             }
-            timeline?.stopMirroringKeyframes(onto: old.view)
+            old.view.removeKeyframes()
             old.viewWillDisappear(false)
             old.view.removeFromSuperview()
             old.viewDidDisappear(false)
@@ -2139,27 +2139,8 @@ public final class AIFloatingAssistant {
         finishSwap = finish
         updateHints()
         guard let timeline, timeline.handle("run", [reveal]) else { return finish() }
-        timeline.mirrorKeyframes(of: "ai.swap.back", onto: back, holdsLastFrame: true)
-        if !timeline.mirrorKeyframes(of: "ai.swap.front", onto: front, holdsLastFrame: true, completesWhenCut: true, completion: finish) { finish() }
-    }
-
-    private func makeSwapTimeline() -> LoomEmbeddedScreen? {
-        if let swapTimeline {
-            return swapTimeline
-        }
-        guard let environment = (context as? LoomUIContextProviding)?.loomUI, let screen = LoomEmbeddedScreen(
-            AIFloatingAssistant.swapSource,
-            environment: environment,
-            account: nil,
-            frame: CGRect(x: 0, y: 0, width: 1, height: 1),
-            automaticallyUpdatesAppearance: false,
-            prefetchImages: false,
-            rendersInitially: false
-        ) else {
-            return nil
-        }
-        swapTimeline = screen
-        return screen
+        timeline.platformView.playKeyframes(of: "ai.swap.back", onto: back, holdsLastFrame: true)
+        if !timeline.platformView.playKeyframes(of: "ai.swap.front", onto: front, holdsLastFrame: true, completesWhenCut: true, completion: finish) { finish() }
     }
 
     static let swapSource: LoomScreenSource = .bundled(id: "ai.floating.swap", bundle: .module)

@@ -42,6 +42,8 @@ words! {
         Opacity b"opacity"
         Display b"display"
         Overflow b"overflow"
+        Background b"background"
+        BackgroundColor b"background-color"
         ClipPath b"clip-path"
         Mask b"mask"
         Filter b"filter"
@@ -53,6 +55,8 @@ words! {
         ImageRendering b"image-rendering"
         MaskType b"mask-type"
         Transform b"transform"
+        TransformOrigin b"transform-origin"
+        VectorEffect b"vector-effect"
         StopColor b"stop-color"
         StopOpacity b"stop-opacity"
         Font b"font"
@@ -61,6 +65,8 @@ words! {
         FontWeight b"font-weight"
         FontStyle b"font-style"
         TextAnchor b"text-anchor"
+        TextAlign b"text-align"
+        LineHeight b"line-height"
         LetterSpacing b"letter-spacing"
         WordSpacing b"word-spacing"
         DominantBaseline b"dominant-baseline"
@@ -88,6 +94,7 @@ words! {
         X b"x"
         Y b"y"
         D b"d"
+        PathLength b"pathLength"
         Points b"points"
         R b"r"
         Rx b"rx"
@@ -105,6 +112,7 @@ words! {
         Dy b"dy"
         Rotate b"rotate"
         TextLength b"textLength"
+        StartOffset b"startOffset"
         LengthAdjust b"lengthAdjust"
         Offset b"offset"
         GradientUnits b"gradientUnits"
@@ -150,8 +158,11 @@ impl Name {
         self as u8 <= Self::MarkerEnd as u8
     }
 
-    pub fn is_shorthand(self) -> bool {
-        matches!(self, Self::Font | Self::Marker)
+    pub fn is_only_a_style(self) -> bool {
+        matches!(
+            self,
+            Self::Font | Self::Marker | Self::Background | Self::BackgroundColor | Self::TextAlign | Self::LineHeight
+        )
     }
 }
 
@@ -173,6 +184,7 @@ words! {
         Anchor b"a"
         Switch b"switch"
         Tspan b"tspan"
+        TextPath b"textPath"
         Symbol b"symbol"
         Style b"style"
         ClipPath b"clipPath"
@@ -181,6 +193,14 @@ words! {
         Pattern b"pattern"
         Filter b"filter"
         ForeignObject b"foreignObject"
+        Div b"div"
+        Paragraph b"p"
+        Span b"span"
+        Break b"br"
+        Bold b"b"
+        Strong b"strong"
+        Italic b"i"
+        Emphasis b"em"
         LinearGradient b"linearGradient"
         RadialGradient b"radialGradient"
         Stop b"stop"
@@ -217,6 +237,24 @@ impl Kind {
 
     pub fn is_drawn(self) -> bool {
         (Self::Path as u8..=Self::Switch as u8).contains(&(self as u8))
+    }
+
+    pub fn is_text(self) -> bool {
+        matches!(self, Self::Text | Self::ForeignObject)
+    }
+
+    pub fn is_html_span(self) -> bool {
+        matches!(
+            self,
+            Self::Div
+                | Self::Paragraph
+                | Self::Span
+                | Self::Anchor
+                | Self::Bold
+                | Self::Strong
+                | Self::Italic
+                | Self::Emphasis
+        )
     }
 }
 

@@ -36,6 +36,33 @@ resources = ["latinmodern-math.otf", "latinmodern-math.plist"]
 suffix = ".exe" if os.name == "nt" else ""
 unicode_version = 1700
 
+pasted = r"""
+extension MTMathAtomFactory {
+    static func atom(forPasted character: Character) -> MTMathAtom? {
+        let text = String(character)
+        guard character.unicodeScalars.count == 1, text.utf8.count > 1 else { return nil }
+        switch text {
+        case "\u{2212}": return MTMathAtom(type: .binaryOperator, value: text)
+        case "·": return atom(forLatexSymbol: "cdot")
+        case "∂": return atom(forLatexSymbol: "partial")
+        case "²", "³", "¹", "⁰", "⁴"..."⁹", "₀"..."₉", "¼"..."¾": return MTMathAtom(type: .ordinary, value: text)
+        default:
+            return supportedLatexSymbols.keys.sorted().lazy.compactMap { atom(forLatexSymbol: $0) }.first { $0.nucleus == text }
+        }
+    }
+
+    static func atom(forVisible character: Character) -> MTMathAtom? {
+        guard character.unicodeScalars.count == 1, let scalar = character.unicodeScalars.first, scalar.value > 127,
+              !character.isWhitespace, scalar.properties.generalCategory != .control else { return nil }
+        switch scalar.value {
+        case 0xAD, 0x61C, 0x180E, 0x200B...0x200F, 0x202A...0x202E, 0x2060...0x206F, 0xFE00...0xFE0F, 0xFEFF,
+             0xFFF9...0xFFFD, 0xE0000...0xE0FFF: return nil
+        default: return MTMathAtom(type: .ordinary, value: String(character))
+        }
+    }
+}
+"""
+
 reference = r"""import Foundation
 
 struct Dump {
@@ -82,9 +109,14 @@ struct Dump {
             list(radical.degree)
             list(radical.radicand)
         case let op as MTLargeOperator:
-            put(op.limits ? "O1" : "O0")
-            tenths(op.spacing)
-            list(op.base)
+            if let arrow = op.formulaArrow {
+                put("X")
+                quoted(String(arrow.character))
+            } else {
+                put(op.limits ? "O1" : "O0")
+                tenths(op.spacing)
+                list(op.base)
+            }
         case let inner as MTInner:
             put("I")
             boundary(inner.leftBoundary)
@@ -407,6 +439,37 @@ def replaced(text, before, after):
     return text.replace(before, after)
 
 
+def horizontal_parts(data):
+    def words(offset, count):
+        return struct.unpack_from(f">{count}H", data, offset)
+
+    tables, = words(4, 1)
+    math = next(offset for tag, _, offset, _ in (
+        struct.unpack_from(">4sIII", data, 12 + record * 16) for record in range(tables)
+    ) if tag == b"MATH")
+    variants = math + words(math + 8, 1)[0]
+    _, _, horizontal, vertical_count, horizontal_count = words(variants, 5)
+    coverage = variants + horizontal
+    coverage_format, count = words(coverage, 2)
+    if coverage_format == 1:
+        glyphs = words(coverage + 4, count)
+    else:
+        assert coverage_format == 2
+        glyphs = [glyph for index in range(count)
+                  for first, last, _ in [words(coverage + 4 + 6 * index, 3)]
+                  for glyph in range(first, last + 1)]
+    constructions = words(variants + 10 + 2 * vertical_count, horizontal_count)
+    parts = {}
+    for glyph, offset in zip(glyphs, constructions, strict=True):
+        construction = variants + offset
+        assembly, = words(construction, 1)
+        if assembly:
+            assembly += construction
+            count, = words(assembly + 4, 1)
+            parts[glyph] = [list(words(assembly + 6 + index * 10, 5)) for index in range(count)]
+    return parts
+
+
 def build_swift(out, revision):
     folder = out / "swift"
     folder.mkdir(exist_ok=True)
@@ -418,7 +481,254 @@ def build_swift(out, revision):
         if path.endswith("/MTFont.swift"):
             text = replaced(text, "fontBundle.url(forResource:", "resource(named:")
             text = replaced(text, "Bundle.module", "Bundle.main")
+            text = replaced(text, "private(set) var fontSize: CGFloat", "private(set) var fontSize: CGFloat\n    var nominalSize: CGFloat?")
+            text = replaced(text, "return copy(withSize: max(size, 6))",
+                            '''var scaledFont = copy(withSize: max(size, 6))
+        scaledFont.nominalSize = nominalSize.map { max($0 * (size / fontSize), 6) }
+        return scaledFont''')
+        if path.endswith("/MTMathAtomFactory.swift"):
+            text = replaced(text, '"textrm": .roman,', '"textrm": .roman,\n        "textnormal": .roman,\n        "textmd": .roman,\n        "textup": .roman,')
+            text = replaced(text, '("min", "min"),', r'''("min", "min"),
+            ("argmin", "arg\u{2006}min"), ("argmax", "arg\u{2006}max"),
+            ("injlim", "inj\u{2006}lim"), ("projlim", "proj\u{2006}lim"),''')
+            text = replaced(text, '"mathbf": .bold,', '"mathbf": .bold,\n        "bold": .bold,')
+            text = replaced(text, 'case "\\u{0410}"..."\\u{044F}":',
+                            'case _ where ["Α"..."Ρ", "Σ"..."Ω", "α"..."ω"].contains { $0.contains(ch.unicodeScalars.first!) } && ch.unicodeScalars.count == 1:\n'
+                            '                return MTMathAtom(type: .variable, value: chStr)\n            case "\\u{0410}"..."\\u{044F}":')
+        if path.endswith("/MTMathList.swift"):
+            text = replaced(text, "var limits: Bool = false",
+                            "var formulaArrow: (character: Character, minimum: CGFloat)?\n    var limits: Bool = false")
+            text = replaced(text, "var fontStyle: MTFontStyle = .defaultStyle",
+                            "var fontStyle: MTFontStyle = .defaultStyle\n    var scaledSize: CGFloat = 0")
+            text = replaced(text, "previous.type == .number, previous.subScript",
+                            "previous.type == .number, previous.scaledSize == atom.scaledSize, previous.subScript")
+            text = replaced(text, "var limits: Bool = false", "var limits: Bool = false\n    var explicitLimits = false")
+            text = replaced(text, "limits && (base != nil || style == .display || style == .text)",
+                            "limits && (explicitLimits || style == .display)")
+            text = replaced(text, "self.limits = true\n        if spacing", "self.limits = true\n        self.explicitLimits = true\n        if spacing")
+        if path.endswith("/MTMathListBuilder.swift"):
+            text = replaced(text, "base.atoms.count == 1 ? base.atoms[0].type.operatorSpacingMu : 0",
+                            "base.atoms.count == 1 && (base.atoms[0] as? MTLargeOperator)?.formulaArrow == nil ? base.atoms[0].type.operatorSpacingMu : 0")
+            text = replaced(text, '        } else if command == "xrightarrow" || command == "xleftarrow" {\n'
+                            '            let arrow = MTMathAtomFactory.atom(forLatexSymbol: command == "xrightarrow" ? "longrightarrow" : "longleftarrow")!\n'
+                            '            let op = MTLargeOperator(base: MTMathList(atoms: [arrow]), spacing: MTMathAtomType.relation.operatorSpacingMu)',
+                            '''        } else if let arrow = Self.formulaArrows[command] {
+            let op = MTLargeOperator(value: "", limits: true)
+            op.type = .relation
+            op.formulaArrow = (arrow.0, arrow.1)''')
+            text = replaced(text, "    mutating func buildInternal(_ oneCharOnly: Bool) -> MTMathList?",
+                            r'''    private static let formulaArrows: [String: (Character, CGFloat)] = [
+        "xrightarrow": ("\u{2192}", 1469), "xleftarrow": ("\u{2190}", 1469),
+        "xRightarrow": ("\u{21D2}", 1526), "xLeftarrow": ("\u{21D0}", 1526),
+        "xleftrightarrow": ("\u{2194}", 1750), "xLeftrightarrow": ("\u{21D4}", 1750),
+        "xmapsto": ("\u{21A6}", 1500), "xhookleftarrow": ("\u{21A9}", 1080), "xhookrightarrow": ("\u{21AA}", 1080),
+        "xleftharpoonup": ("\u{21BC}", 888), "xleftharpoondown": ("\u{21BD}", 888),
+        "xrightharpoonup": ("\u{21C0}", 888), "xrightharpoondown": ("\u{21C1}", 888),
+        "xleftrightharpoons": ("\u{21CB}", 1750), "xrightleftharpoons": ("\u{21CC}", 1750),
+        "xtofrom": ("\u{21C4}", 1750), "xlongequal": ("=", 888),
+        "xtwoheadleftarrow": ("\u{219E}", 888), "xtwoheadrightarrow": ("\u{21A0}", 888)
+    ]
+    mutating func buildInternal(_ oneCharOnly: Bool) -> MTMathList?''')
+            text = replaced(text, "    mutating func buildInternal(_ oneCharOnly: Bool) -> MTMathList?",
+                            r'''    private static let formulaSizes: [String: CGFloat] = [
+        "tiny": 500, "sixptsize": 600, "scriptsize": 700, "footnotesize": 800,
+        "small": 900, "normalsize": 1000, "large": 1200, "Large": 1440, "LARGE": 1728,
+        "huge": 2074, "Huge": 2488
+    ]
+    private static let formulaFonts: [String: MTFontStyle] = ["it": .italic, "sf": .sansSerif, "tt": .typewriter]
+    private static let formulaTextSymbols: [String: String] = [
+        "textdollar": "$", "textsterling": "\u{A3}", "textdegree": "\u{B0}",
+        "textasciitilde": "~", "textasciicircum": "^", "textbackslash": "\\",
+        "textbar": "|", "textbardbl": "\u{2016}", "textbraceleft": "{", "textbraceright": "}",
+        "textdagger": "\u{2020}", "textdaggerdbl": "\u{2021}", "textellipsis": "\u{2026}",
+        "textemdash": "\u{2014}", "textendash": "\u{2013}", "textgreater": ">", "textless": "<",
+        "textquotedblleft": "\u{201C}", "textquotedblright": "\u{201D}",
+        "textquoteleft": "\u{2018}", "textquoteright": "\u{2019}", "textregistered": "\u{AE}",
+        "textunderscore": "_", "sect": "\u{A7}", "i": "\u{131}", "j": "\u{237}"
+    ]
+    private static let formulaTextAccents: [String: String] = [
+        "'": "\u{301}", "\u{60}": "\u{300}", "^": "\u{302}", "~": "\u{303}", "=": "\u{304}",
+        ".": "\u{307}", "\"": "\u{308}", "u": "\u{306}", "v": "\u{30C}", "r": "\u{30A}", "H": "\u{30B}"
+    ]
+    private var formulaSize: CGFloat = 0
+
+    mutating func buildInternal(_ oneCharOnly: Bool) -> MTMathList?''')
+            text = replaced(text, "        self.currentParseDepth += 1\n        defer {",
+                            '''        self.currentParseDepth += 1
+        let previous = (currentFontStyle, formulaSize)
+        defer {
+            (currentFontStyle, formulaSize) = previous''')
+            text = replaced(text, "                let command = readCommand()\n",
+                            r'''                if stop == "\0", hasCharacters, string[currentCharIndex] == ")" {
+                    _ = self.getNextCharacter()
+                    return list
+                }
+                let command = readCommand()
+                if command == "allowbreak" && !spacesAllowed {
+                    continue
+                }
+                if let size = Self.formulaSizes[command] {
+                    formulaSize = size
+                    self.skipWhitespace()
+                    continue
+                }
+                if let font = Self.formulaFonts[command] {
+                    currentFontStyle = font
+                    self.skipWhitespace()
+                    continue
+                }
+''')
+            text = replaced(text, "                if let fontStyle = isColor ? currentFontStyle : MTMathAtomFactory.fontStyleWithName(command) {",
+                            '''                let emphasis: MTFontStyle? = command == "emph" ? (currentFontStyle == .italic ? .roman : .italic) : nil
+                if let fontStyle = isColor ? currentFontStyle : (emphasis ?? MTMathAtomFactory.fontStyleWithName(command)) {''')
+            text = replaced(text, 'isColor ? spacesAllowed : command.hasPrefix("text")',
+                            'isColor ? spacesAllowed : (command.hasPrefix("text") || command == "emph")')
+            text = replaced(text, "            atom?.fontStyle = currentFontStyle",
+                            "            atom?.fontStyle = currentFontStyle\n            atom?.scaledSize = formulaSize")
+            text = replaced(text, r'"{}$#%&_| ,>:;!\\".contains(string[currentCharIndex])',
+                            r'''("{}$#%&_| ,>:;!\\".contains(string[currentCharIndex]) ||
+            (spacesAllowed && "'\".^~=(\u{60}".contains(string[currentCharIndex])))''')
+            text = replaced(text, "    mutating func atomForCommand(_ command:String) -> MTMathAtom? {",
+                            r'''    mutating func atomForCommand(_ command:String) -> MTMathAtom? {
+        if spacesAllowed, let value = Self.formulaTextSymbols[command] {
+            self.skipWhitespace()
+            return MTMathAtom(type: .ordinary, value: value)
+        }
+        if spacesAllowed, let mark = Self.formulaTextAccents[command] {
+            if command.first?.isLetter == true { self.skipWhitespace() }
+            let accent = MTAccent(value: mark, kind: .regular)
+            accent.innerList = self.buildInternal(true)
+            return accent
+        }
+        if command == "lq" || command == "rq" {
+            return MTMathAtom(type: .ordinary, value: command == "lq" ? "\u{2018}" : "\u{2019}")
+        }
+        if command == "fbox" || (spacesAllowed && command == "(") {
+            let previous = (currentFontStyle, spacesAllowed)
+            defer { (currentFontStyle, spacesAllowed) = previous }
+            if command == "fbox" {
+                self.skipWhitespace()
+                (currentFontStyle, spacesAllowed) = (.roman, true)
+                return self.atomForCommand("boxed")
+            }
+            (currentFontStyle, spacesAllowed) = (.defaultStyle, false)
+            guard let list = self.buildInternal(false, stopChar: "\0") else { return nil }
+            list.insert(MTMathStyle(style: .text), at: 0)
+            let inner = MTInner()
+            inner.innerList = list
+            return inner
+        }''')
+            text = replaced(text, 'command == "operatorname" || command == "operatorname*"',
+                            'command == "operatorname" || command == "operatorname*" || command == "operatornamewithlimits"')
+            text = replaced(text, 'let hasLimits = command.hasSuffix("*")', 'let hasLimits = command != "operatorname"')
+            text = replaced(text, '        } else if command == "operatorname" ||',
+                            r'''        } else if command == "mathop" {
+            guard let base = self.buildInternal(true) else { return nil }
+            let op = MTLargeOperator(base: base, spacing: 0)
+            op.limits = false
+            return op
+        } else if command == "plim" {
+            let op = MTLargeOperator(value: "plim", limits: true)
+            op.explicitLimits = true
+            return op
+        } else if command == "varlimsup" || command == "varliminf" {
+            let decoration = command == "varlimsup" ? "\\overline" : "\\underline"
+            var error: NSError?
+            guard let base = MTMathListBuilder.build(fromString: decoration + "{lim}", error: &error) else { return nil }
+            if let stroke = base.atoms.first {
+                let inner = (stroke as? MTOverLine)?.innerList ?? (stroke as? MTUnderLine)?.innerList
+                inner?.atoms.forEach { $0.type = .ordinary }
+            }
+            let op = MTLargeOperator(base: base, spacing: 0)
+            op.explicitLimits = false
+            return op
+        } else if command == "operatorname" ||''')
+            text = replaced(text, "op.limits = true\n", "op.limits = true\n                op.explicitLimits = true\n")
+        if path.endswith("/MTMathAtomFactory.swift"):
+            text = replaced(text, "private static let supportedLatexSymbols =", "static let supportedLatexSymbols =")
+            text += pasted
+        if path.endswith("/MTMathListBuilder.swift"):
+            text = replaced(text, "isTextMark ? nil : MTMathAtomFactory.atom(forCharacter: char)",
+                            "isTextMark ? nil : (spacesAllowed ? nil : MTMathAtomFactory.atom(forPasted: char))"
+                            " ?? MTMathAtomFactory.atom(forCharacter: char)"
+                            " ?? (isTextMark || spacesAllowed ? nil : MTMathAtomFactory.atom(forVisible: char))")
+            text = replaced(text, 'case "displaylines", "gather", "gather*", "equation", "equation*":',
+                            'case "displaylines", "gather", "gather*", "gathered", "equation", "equation*":\n'
+                            '            if env == "gathered" { table.cellStyle = .display }')
         if path.endswith("/MTTypesetter.swift"):
+            text = replaced(text, "func constructGlyph(_ glyph: UInt16, withHeight requestedHeight: CGFloat)",
+                            "func constructGlyph(_ glyph: UInt16, withHeight requestedHeight: CGFloat, horizontal: Bool = false)")
+            text = replaced(text, "let target = min(requestedHeight, font.fontSize * Self.maximumConstructedGlyphHeightInEms)",
+                            "let target = min(requestedHeight, horizontal ? 8192 : font.fontSize * Self.maximumConstructedGlyphHeightInEms)")
+            text = replaced(text, "let parts = font.getVerticalGlyphAssembly(forGlyph: glyph)",
+                            "let parts = horizontal ? font.formulaHorizontalParts(glyph) : font.getVerticalGlyphAssembly(forGlyph: glyph)")
+            text = replaced(text, "offsets.append(CGPoint(x: 0, y: CGFloat(y)))",
+                            "offsets.append(horizontal ? CGPoint(x: CGFloat(y), y: 0) : CGPoint(x: 0, y: CGFloat(y)))")
+            text = replaced(text, "            display.width = font.metrics(of: display.glyph).advance",
+                            '''            if horizontal {
+                display.width = target > minHeight ? offsets[count - 1].x + last.fullAdvance : minHeight
+                return display
+            }
+            display.width = font.metrics(of: display.glyph).advance''')
+            text = replaced(text, "    func makeLargeOp(_ op: MTLargeOperator) -> MTDisplay? {",
+                            r'''    private func makeFormulaArrow(_ op: MTLargeOperator, character: Character, minimum: CGFloat) -> MTDisplay {
+        let (upper, lower) = Self.scriptLines(for: op, font: font, style: style, cramped: cramped)
+        op.superScript = nil
+        op.subScript = nil
+        let arrowFont = styleFont
+        let size = arrowFont.fontSize
+        let label = max(upper?.width ?? 0, lower?.width ?? 0)
+        let target = max(size * minimum / 1000, label + 0.6 * size)
+        let glyph = arrowFont.typeface.glyph(for: character)
+        let variants = arrowFont.getHorizontalVariantsForGlyph(glyph)
+        let body = variants.first(where: { arrowFont.metrics(of: $0).advance >= target })
+        let pieces: [MTDisplay]
+        let shaftWidth: CGFloat
+        func piece(_ glyph: UInt16, x: CGFloat) -> MTDisplay {
+            let sign = MTGlyphDisplay(glyph: glyph, range: op.indexRange, font: arrowFont)
+            let metrics = arrowFont.metrics(of: glyph)
+            sign.width = metrics.advance
+            sign.ascent = metrics.bounds.maxY
+            sign.descent = -metrics.bounds.minY
+            sign.position.x = x
+            return sign
+        }
+        if body == nil, let assembled = constructGlyph(glyph, withHeight: target, horizontal: true) {
+            shaftWidth = assembled.width
+            pieces = zip(assembled.glyphs, assembled.offsets).map { piece($0.0, x: $0.1.x) }
+        } else {
+            let sign = piece(body ?? variants.last ?? glyph, x: 0)
+            shaftWidth = sign.width
+            pieces = [sign]
+        }
+        let top = pieces.map(\.ascent).max() ?? 0
+        let bottom = -(pieces.map(\.descent).max() ?? 0)
+        let center = arrowFont.axisHeight - (top + bottom) / 2
+        let side = size / 18 * 5
+        let gap = size / 18 * 2
+        let width = max(shaftWidth, label)
+        var displays: [MTDisplay] = []
+        if let upper {
+            upper.position = CGPoint(x: side + (width - upper.width) / 2, y: center + top + gap + upper.descent)
+            displays.append(upper)
+        }
+        if let lower {
+            lower.position = CGPoint(x: side + (width - lower.width) / 2, y: center + bottom - gap - lower.ascent)
+            displays.append(lower)
+        }
+        let shaft = MTMathListDisplay(withDisplays: pieces, range: op.indexRange)
+        shaft.position = CGPoint(x: side + (width - shaftWidth) / 2, y: center)
+        displays.append(shaft)
+        let result = MTMathListDisplay(withDisplays: displays, range: op.indexRange)
+        result.width = 2 * side + width
+        return result
+    }
+
+    func makeLargeOp(_ op: MTLargeOperator) -> MTDisplay? {
+        if let arrow = op.formulaArrow { return makeFormulaArrow(op, character: arrow.character, minimum: arrow.minimum) }''')
+            text = replaced(text, "let font: MTFont\n", "var font: MTFont\n")
+            text = replaced(text, "prevNode.fontStyle == atom.fontStyle {",
+                            "prevNode.fontStyle == atom.fontStyle && prevNode.scaledSize == atom.scaledSize {")
             text = replaced(text, "if case .vector = accent.kind, metrics.advance == 0,",
                             "if needsAdvance, metrics.advance == 0,")
             text = replaced(text, "func variant(_ glyph: UInt16, fitting width: CGFloat)",
@@ -432,9 +742,22 @@ def build_swift(out, revision):
             text = replaced(text, "stretched(name, fitting: base.width * wideAccentMultiplier(list), padding: accentFont.fontSize / 10",
                             "stretched(accentFont.typeface.glyph(for: accent.nucleus.last!), fitting: base.width, padding: 0")
         if path.endswith("/MTMathListDisplay.swift"):
+            text = replaced(text, "private let glyphs: [UInt16]", "let glyphs: [UInt16]")
+            text = replaced(text, "private let offsets: [CGPoint]", "let offsets: [CGPoint]")
             text = replaced(text, "degree.appendMarks(to: &marks, origin: origin, at: degree.position)",
                             "degree.appendMarks(to: &marks, origin: origin.offset(by: position), at: degree.position)")
         if path.endswith("/MTTypesetter+Line.swift"):
+            text = replaced(text, "        case .largeOperator:\n            guard let op",
+                            "        case .largeOperator, .relation where atom is MTLargeOperator:\n            guard let op")
+            text = replaced(text, "            let scripted = atom.superScript",
+                            '''            let nominal = font.nominalSize ?? font.fontSize
+            typesetter.font = atom.scaledSize == 0 ? font : font.copy(withSize: nominal * atom.scaledSize / 1000)
+            if atom.scaledSize != 0 { typesetter.font.nominalSize = nominal }
+            let scripted = atom.superScript''')
+            text = replaced(text, "range: atom.indexRange, font: font)\n                    displays.append(run)",
+                            "range: atom.indexRange, font: typesetter.font)\n                    displays.append(run)")
+            text = replaced(text, "if op.base != nil {",
+                            "if op.formulaArrow != nil || (op.base != nil && base is MTLargeOpLimitsDisplay) {")
             text = replaced(text, "let first = displays[start]\n",
                             "let first = displays[start]\n        if displays.count == start + [upper, lower].compactMap({ $0 }).count { return width + spacing }\n")
             text = replaced(text, "for character in atom.nucleus {", "for word in words(atom.nucleus, font.typeface) {")
@@ -450,6 +773,24 @@ def build_swift(out, revision):
         (folder / names[-1]).write_text(text, encoding="utf-8")
     for name in resources:
         (folder / name).write_bytes(original(module + "Resources/" + name, revision))
+    parts = horizontal_parts((folder / "latinmodern-math.otf").read_bytes())
+    assembly = ",\n".join(f"        {glyph}: {rows}" for glyph, rows in parts.items())
+    (folder / "MTFontMathTable.swift").open("a", encoding="utf-8").write(f'''
+
+extension MTFont {{
+    private static let formulaParts: [UInt16: [[UInt16]]] = [
+{assembly}
+    ]
+
+    func formulaHorizontalParts(_ glyph: UInt16) -> [GlyphPart] {{
+        (Self.formulaParts[glyph] ?? []).map {{
+            GlyphPart(glyph: $0[0], fullAdvance: CGFloat($0[3]) * fontSize / unitsPerEm,
+                      startConnectorLength: CGFloat($0[1]) * fontSize / unitsPerEm,
+                      endConnectorLength: CGFloat($0[2]) * fontSize / unitsPerEm, isExtender: $0[4] != 0)
+        }}
+    }}
+}}
+''')
     (folder / "main.swift").write_text(reference, encoding="utf-8")
     program = out / ("reference" + suffix)
     subprocess.run(["swiftc", "-O", "-wmo", "-suppress-warnings", "-o", str(program), *names], cwd=folder, check=True)

@@ -133,6 +133,57 @@ fn cases() -> Vec<Case> {
 }
 
 #[test]
+fn a_link_with_a_tooltip_or_target_before_its_address_is_imported() {
+    let document = concat!(
+        "{\\rtf1\\ansi ",
+        "{\\field{\\*\\fldinst HYPERLINK \\\\o \"tip\" \"https://one.example\"}{\\fldrslt one}} ",
+        "{\\field{\\*\\fldinst HYPERLINK \\\\t \"_blank\" \"https://two.example\"}{\\fldrslt two}} ",
+        "{\\field{\\*\\fldinst HYPERLINK \\\\l \"place\"}{\\fldrslt three}}}"
+    );
+    let value = rtf::read(document.as_bytes(), false, |_| true).unwrap();
+    assert_eq!(value.text, "one two three");
+    assert_eq!(value.links, ["https://one.example", "https://two.example"]);
+}
+
+#[test]
+fn text_box_labels_stay_between_the_surrounding_paragraphs() {
+    let data = document(concat!(
+        r"\pard before\par ",
+        r"{\shp{\*\shpinst\shpleft0\shpright4000\shptop0\shpbottom2000{\sp{\sn shapeType}{\sv 202}}",
+        r"{\shptxt \pard\plain frame text{\super\chftn}{\footnote \pard\plain {\super\chftn} note text}\par}}}",
+        r"\pard after {\field{\*\fldinst { FORMCHECKBOX }}{\fldrslt {}}}\par",
+    ));
+    for sanitized in [false, true] {
+        let value = rtf::read(&data, sanitized, |_| false).unwrap();
+        assert_eq!(value.text, "before\nframe text\nafter \n");
+    }
+}
+
+#[test]
+fn text_box_labels_in_a_group_stay_on_separate_lines() {
+    let data = document(concat!(
+        r"{\shpgrp{\*\shpinst{\sp{\sn groupLeft}{\sv 288}}",
+        r"{\shp{\*\shpinst{\sp{\sn shapeType}{\sv 202}}{\shptxt foo}}}",
+        r"{\shp{\*\shpinst{\sp{\sn shapeType}{\sv 202}}{\shptxt baz}}}}}\par",
+    ));
+    for sanitized in [false, true] {
+        let value = rtf::read(&data, sanitized, |_| false).unwrap();
+        assert_eq!(value.text.lines().collect::<Vec<_>>(), ["foo", "baz", ""]);
+    }
+}
+
+#[test]
+fn hidden_and_tracked_deleted_text_is_not_imported() {
+    let data = document(concat!(
+        r"Price {\deleted\revauthdel1 100}{\revised\revauth1 120} EUR{\v  cost 60}\par ",
+        r"{\deleted old line\par }\v note\'e9\u233?\par\v0 a\v b\plain c",
+    ));
+    for sanitized in [false, true] {
+        assert_eq!(rtf::read(&data, sanitized, |_| false).unwrap().text, "Price 120 EUR\nac");
+    }
+}
+
+#[test]
 fn rich_text_matches_swift() {
     let (wide, shared): (Vec<_>, Vec<_>) =
         cases().into_iter().partition(|(_, d)| d.windows(9).any(|p| p == br"\ansicpg9"));
@@ -170,6 +221,25 @@ fn limits_match_swift() {
             .push(("rtf:1".into(), document(&format!("{{\\pict {}}}x", "a".repeat((2097152 + offset - 17) as usize)))));
     }
     compare("rtf-limits", &cases, |mode, input| answer(rtf::read(input, mode == "rtf:1", |_| false)))
+}
+
+#[test]
+fn section_breaks_keep_text_on_separate_lines() {
+    for sanitized in [false, true] {
+        let data = document(r"\pard\plain{\b Page one\sect}\sectd\sbkpage \pard Page two\sect Page three\par");
+        let result = rtf::read(&data, sanitized, |_| false).unwrap();
+        assert_eq!(result.text, "Page one\nPage two\nPage three\n");
+        assert!(result.runs[0].bold);
+        assert_eq!((result.runs[0].location, result.runs[0].length), (0, 9));
+        assert_eq!(result.runs[1].location, 9);
+    }
+}
+
+#[test]
+fn section_breaks_keep_existing_line_breaks() {
+    let data = document(r"\sect One\par\sect Two\line\sect Three\page\sect Four");
+    let result = rtf::read(&data, true, |_| false).unwrap();
+    assert_eq!(result.text, "One\nTwo\u{2028}Three\u{000c}Four");
 }
 
 #[test]

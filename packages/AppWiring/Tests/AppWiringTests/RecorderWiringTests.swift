@@ -17,9 +17,9 @@ final class RecorderWiringTests: WiringTestCase {
     func testARecordingThatCouldNotBeStoredIsToldOnEverySystem() throws {
         let context = try account()
         var told: [String] = []
-        let previous = AlertsLoomScreens.makeAlert
-        AlertsLoomScreens.makeAlert = { told.append($0.data.info); return nil }
-        defer { AlertsLoomScreens.makeAlert = previous }
+        let previous = LoomAsk.presentProvider
+        LoomAsk.presentProvider = { _, spec, _, _, _, _, _, _ in told.append(LoomAsk.bounded(spec)["text"]?.text ?? "") }
+        defer { LoomAsk.presentProvider = previous }
         AppHooks.installMediaRecorder()
         MediaRecorderHooks.recordingNotStored(context, nil)
         MediaRecorderHooks.videoNotStored(context, 4.2, true)

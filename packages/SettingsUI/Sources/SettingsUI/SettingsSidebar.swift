@@ -14,7 +14,7 @@ import TelegramUtils
 import CurrencyFormat
 import FeatureNavigation
 import InputDataUI
-import LoomApp; import LoomCore
+import LoomApp
 import LoomTelegramAPI
 import LoomUI
 import LoomTelegram
@@ -66,7 +66,7 @@ func attachSettingsRoot(_ context: some AccountContextProtocol, _ screen: LoomSc
             root.viewWillDisappear()
         case "focus": root.focusSearch(text: args.first?.asString)
         case "cancelSettingsSearch": data.searchRequest.set(nil)
-        case "scroll": screen.handle("scrollUp", [.int(Platform.current.input.currentEvent?.clickCount ?? 0), .bool(context.isSupport)], directInput: true)
+        case "scroll": screen.handle("scrollUp", [.int(Platform.current.input.currentEvent.map { [.mouseDown, .mouseUp].contains($0.kind) ? $0.clickCount : 0 } ?? 0), .bool(context.isSupport)], directInput: true)
         default: break
         }
     }
@@ -374,8 +374,6 @@ final class SettingsRootLoom<Context: AccountContextProtocol>: InteractionConten
             LoomSkinHost.slot?("settings", context)
         case "info-status":
             showStatusPopover()
-        case "headerEdit":
-            presentScreen("settings.editAccountInfo")
         case "headerQr":
             SettingsAppActions.openQrStudioObserved(context, modalMorphSource("account-qr-code"), analyticsContext: capturedAnalyticsContext())
         case "info-photo":

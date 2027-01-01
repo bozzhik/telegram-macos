@@ -28,3 +28,63 @@ fn fence_ranges_match_swift() {
         assert_eq!(actual, expected, "{input:?}");
     }
 }
+
+#[test]
+fn inline_code_inside_brackets() {
+    for (input, body) in [
+        ("🙂 Run (`curl --help`) for options.", 9..20),
+        ("Run (`git --version` )", 6..19),
+        ("Run ( `git --version`)", 7..20),
+        ("Run [`git --version`]", 6..19),
+        ("Run {`git --version`}", 6..19),
+    ] {
+        let text: Vec<_> = input.encode_utf16().collect();
+        let actual: Vec<_> = scan(&text).map(|m| (m.kind, m.full, m.body)).collect();
+        assert_eq!(actual, [(Code, body.start - 1..body.end + 1, body)], "{input:?}");
+    }
+}
+
+#[test]
+fn bracket_delimiters_only_apply_to_inline_code() {
+    for input in ["call(syntax`literal`)", "Run (**this**)", "Run [__this__]", "Run (||this||)"] {
+        let text: Vec<_> = input.encode_utf16().collect();
+        assert!(scan(&text).next().is_none(), "{input:?}");
+    }
+}
+
+#[test]
+fn inline_code_inside_quotes() {
+    for (prefix, suffix) in [
+        ("Type \"", "\" in the terminal."),
+        ("Try “", "” for details."),
+        ("Run '", "' again."),
+        ("Check ‘", "’ now."),
+        ("Введите «", "»."),
+        ("🧑🏽‍💻 Type \"", " again."),
+        ("Type ", "\" in the terminal."),
+    ] {
+        let command = "git --version";
+        let input = format!("{prefix}`{command}`{suffix}");
+        let units: Vec<_> = input.encode_utf16().collect();
+        let start = prefix.encode_utf16().count();
+        let end = start + command.len() + 2;
+        let actual: Vec<_> = scan(&units).map(|m| (m.kind, m.full, m.body)).collect();
+
+        assert_eq!(actual, [(Code, start..end, start + 1..end - 1)], "{input:?}");
+    }
+}
+
+#[test]
+fn quoted_style_markers_and_word_adjacent_backticks_stay_plain() {
+    for input in [
+        "Say \"**important**\".",
+        "Say “__important__”.",
+        "Say «||important||».",
+        "Say ‘~~important~~’.",
+        "Type name`literal`\".",
+        "Type \"`literal`name.",
+    ] {
+        let units: Vec<_> = input.encode_utf16().collect();
+        assert!(scan(&units).next().is_none(), "{input:?}");
+    }
+}

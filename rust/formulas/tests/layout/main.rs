@@ -48,6 +48,43 @@ fn samples_are_laid_out_as_recorded() {
 }
 
 #[test]
+fn a_pasted_pi_is_drawn_like_the_latex_command() {
+    let actual = laid_out("A=πr^2", 20.0);
+    let expected = laid_out(r"A=\pi r^2", 20.0);
+    assert_eq!(actual.letters, expected.letters);
+    assert_eq!(actual.drawing.unwrap().width, expected.drawing.unwrap().width);
+}
+
+#[test]
+fn a_pasted_capital_omega_keeps_its_formula_glyph() {
+    let actual = laid_out("Ω=2x", 20.0);
+    let expected = laid_out(r"\Omega=2x", 20.0);
+    assert_eq!(actual.letters, expected.letters);
+    assert_eq!(actual.drawing.unwrap().width, expected.drawing.unwrap().width);
+}
+
+#[test]
+fn pasted_maths_signs_are_drawn_as_their_commands() {
+    for (pasted, typed) in [
+        ("x−1", "x-1"),
+        ("a×b≤c≠d", r"a\times b\leq c\neq d"),
+        ("x→∞, y±1", r"x\rightarrow\infty, y\pm1"),
+        ("∑_{i} ∫_0 √2", r"\sum_{i} \int_0 \surd2"),
+        ("∂f/∂x", r"\partial f/\partial x"),
+        ("a·b", r"a\cdot b"),
+    ] {
+        let actual = laid_out(pasted, 20.0).drawing.unwrap();
+        let expected = laid_out(typed, 20.0).drawing.unwrap();
+        assert_eq!(actual.shapes.len(), expected.shapes.len(), "{pasted}");
+        assert_eq!(actual.width, expected.width, "{pasted}");
+    }
+    for (pasted, without) in [("x²+y³", "x+y"), ("H₂O", "HO"), ("½a", "a")] {
+        let width = |latex| laid_out(latex, 20.0).drawing.unwrap().width;
+        assert!(width(pasted) > width(without), "{pasted}");
+    }
+}
+
+#[test]
 fn a_fraction_is_two_texts_and_a_line() {
     let layout = laid_out("\\frac{1}{x}", 20.0);
     let drawing = layout.drawing.unwrap();

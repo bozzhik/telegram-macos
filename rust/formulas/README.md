@@ -22,15 +22,26 @@ These were refused before, so a formula with one of them was shown as its source
 - `\middle` between `\left` and `\right`, as tall as both.
 - `\hline` at the start of a row of an environment and after its last row.
 - `dcases`, `rcases` and `drcases`.
+- `gathered` centers successive equations in one column. Rows use display style even inside an inline formula and get the same extra spacing as `gather`. `compare.py` gives the old Swift reference the same rule.
+- `\argmin`, `\argmax`, `\injlim` and `\projlim` use upright words separated by one sixth of an em. `\mathop` keeps the formula in its argument, and `\operatornamewithlimits` reads like `\operatorname*`. Named operators such as `\lim` stack their default limits in display style. An explicit `\limits` stacks scripts in inline style too. `\plim` has explicit limits by default, and `\varlimsup` and `\varliminf` draw the bar above or below `lim`.
+- Text commands such as `\textsterling`, `\textdegree`, `\textbackslash` and `\textemdash` and letter accents such as `\'{e}` are read inside `\text`. A control word consumes its following separator space. `\(...\)` inside text switches back to inline math for the delimited part.
+- Size declarations from `\tiny` to `\Huge` use the KaTeX multipliers, from 0.5 to 2.488 of the formula size. A group restores the preceding size and font after its closing brace. The old font declarations `\it`, `\sf` and `\tt` also apply to the remainder of their group.
+- The labeled arrows and long equals sign draw the matching Latin Modern Math glyph. They repeat the font's horizontal extenders when a label is long, while keeping the glyph ends at their original scale. Optional labels go below the shaft and the required labels go above it.
 - `\cancel`, `\bcancel` and `\xcancel`.
 - `\phantom`, `\hphantom` and `\vphantom`.
 - `\hspace`, `\mspace`, `\hskip`, `\mskip`, `\kern` and `\mkern` in `em`, `ex`, `mu`, `pt`, `bp`, `pc`, `mm`, `cm` and `in`. A point is a tenth of the size of the text, 100 em are the longest space.
+- `\allowbreak` permits a line break in TeX. The renderer skips the hint without adding space or ending the current line. `compare.py` applies the same rule to the old Swift reader.
 - `\tag` stands two quads behind the formula. `\label`, `\nonumber` and `\notag` are read and draw nothing.
 - `\mathscr` with the letters of `\mathcal`, and signs of the font such as `\varGamma`, `\coloneq`, `\oiint` and `\mapsfrom`.
+- `\bold` selects the same upright bold letters and digits as `\mathbf`, as in KaTeX. `compare.py` adds the alias to the old Swift reference, and the recorded tests include vector formulas that used to be shown as source.
 
 ## Exponents and indices without a base
 
 Swift counted the shift of an exponent or index twice when no letter stood before it. So the picture of `_2`, as in `CO$_2$`, ended in the middle of the digit, and the picture of `^2` was taller than the digit needs. The crate counts it once, and `compare.py` makes the same change in the old Swift. This changes 654 of the 42,515 entries in `tests/layout.hashes`, all with such an exponent or index.
+
+## Greek letters
+
+Swift dropped a Greek letter that was typed or pasted as itself, so `A=πr^2` lost its `π`. The crate reads `Α` to `Ω` and `α` to `ω` as variables, like `\pi`, and `compare.py` makes the same change in the old Swift. This changes 491 of the 42,515 entries in `tests/layout.hashes` and 1 of `tests/reading.hashes`, all with such a letter.
 
 ## Words in other letters
 
@@ -47,6 +58,14 @@ Swift looked up `circumflex` and `tilde` by name. Neither name is in Latin Moder
 ## Degrees of roots
 
 Swift kept the place of a degree without the place of its root. So in `y=\sqrt[3]{x}` the 3 stood on the y, and only a root at the start of its list was right. The crate places the degree at its root, and `compare.py` makes the same change in the old Swift. This changes 73 of the 42,515 entries in `tests/layout.hashes`, all with a degree in a root that does not start its list.
+
+## Pasted maths signs
+
+Swift left out a pasted character outside ASCII, so `x−1` was drawn as `x1` and `a×b` as `ab`. The crate draws a character that a command names (`×`, `≤`, `→`, `∑`), the minus sign `−`, superscript and subscript digits and `¼½¾`. A pasted `·` is read as `\cdot` and `∂` as `\partial`. `compare.py` makes the same change in the old Swift. This changes 89 of the 42,531 entries in `tests/layout.hashes` and 79 of the 30,689 entries in `tests/reading.hashes`.
+
+## Other pasted characters
+
+Swift left out a character outside ASCII that no rule names, so `x⁻¹` was drawn as `x¹`, `x ∈ ℝ` lost its `ℝ` and Chinese words disappeared. The crate draws every single visible character as an ordinary one, and `compare.py` makes the same change in the old Swift. Spaces and invisible marks stay out. This changes 3,223 of the 42,595 entries in `tests/layout.hashes` and 3,145 of the 30,753 entries in `tests/reading.hashes`.
 
 ## Tests
 

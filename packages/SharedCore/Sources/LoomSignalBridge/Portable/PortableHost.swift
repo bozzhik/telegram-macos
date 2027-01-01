@@ -273,7 +273,7 @@ open class PortableWindow: LoomPresentedWindow, DocumentWindow, DialogWindow, De
     public func dimControls(alpha: CGFloat, for owner: ObjectIdentifier) {}
     public func hideSheets() {}
     public func place(_ frame: CGRect, below window: LoomHostWindow?) { setFrame(frame, display: true) }
-    public func claimsDrag(_ view: LoomView, at point: CGPoint, within rect: CGRect) -> Bool { false }
+    public func claimsDrag(_ view: any LoomPageView, at point: CGPoint, within rect: CGRect) -> Bool { false }
     open override func shownChanged(_ isShown: Bool) {
         if !isShown { isKeyWindow = false }
         track(isShown ? .raised : .changed)
@@ -390,7 +390,7 @@ open class PortableWindow: LoomPresentedWindow, DocumentWindow, DialogWindow, De
         makeKeyAndOrderFront(nil)
     }
 
-    public func show(_ view: LoomView) {
+    public func show(_ view: any LoomPageView) {
         view.frame = root.bounds
         root.addSubview(view)
     }
@@ -501,7 +501,7 @@ private final class PortableOverlay: PortableWindow, OverlayWindow {
         followHost()
     }
 
-    override func show(_ view: LoomView) {
+    override func show(_ view: any LoomPageView) {
         super.show(view)
         (view.autoresizingMask, view.passesThroughNonInteractive) = ([.width, .height], true)
     }
@@ -596,7 +596,7 @@ final class PortableHosts: HostProvider {
         return window
     }
 
-    func dialogWindow(_ content: LoomView, title: String, background: PlatformColor, isDark: Bool) -> DialogWindow {
+    func dialogWindow(_ content: any LoomPageView, title: String, background: PlatformColor, isDark: Bool) -> DialogWindow {
         let window = PortableWindow(size: content.frame.size)
         (window.title, window.root.background) = (title, background.cgColor)
         window.show(content)
@@ -661,7 +661,6 @@ final class PortableHosts: HostProvider {
 
     func type(_ event: PlatformInputEvent, in target: LoomFocusTarget?) {}
     func protectFromCapture(_ host: LoomHost, _ enabled: Bool) { host.hostView?.preventsCapture = enabled }
-    func protectFromCapture(_ view: LoomView, element id: String, _ enabled: Bool) { view.protectFromCapture(element: id, enabled) }
     func stage(_ view: LoomView, springPivot: @escaping (String, LoomPlatformView) -> CGPoint?) { view.clipsContent(false) }
     func pressRegions(_ regions: [LoomHostedSubviewPressRegion], in view: LoomView) {}
     func dropAppearAnimations(_ view: LoomView) { view.dropAppearAnimations() }

@@ -330,3 +330,106 @@ fn the_greek_grave_accent_opens_and_closes_inline_code() {
     assert_eq!(mixed.formulas.len(), 1);
     assert_eq!(mixed.formulas[0].latex, b"y");
 }
+
+#[test]
+fn every_named_html_entity_is_read_as_text() {
+    let read = |source: &str| {
+        let page = markdown::read(source.as_bytes(), |_| None).0.unwrap();
+        let styles = page.runs.iter().fold(0, |styles, run| styles | run.style);
+        (String::from_utf8(page.text).unwrap(), styles)
+    };
+    let plain = |source, text: &str| assert_eq!(read(source), (text.to_owned(), 0), "{source}");
+    plain("a&vert;b &lbrace;x&rbrace; &Dcaron; &approx;", "a|b {x} \u{10e} \u{2248}");
+    plain("&CounterClockwiseContourIntegral; &ThickSpace;|", "\u{2233} \u{205f}\u{200a}|");
+    plain("&ast;a&ast; &lowbar;b&lowbar; &grave;c&grave;", "*a* _b_ `c`");
+    plain("&lbrack;d&rbrack;&lpar;/u&rpar; &num; e", "[d](/u) # e");
+    plain("&vert &nope; &Vert2; \\&vert;", "&vert &nope; &Vert2; &vert;");
+    assert_eq!(read("`&vert;`"), ("&vert;".to_owned(), markdown::style::CODE));
+    assert_eq!(read("```\n&vert;\n```").0, "&vert;\n");
+    assert_eq!(read("    &vert;").0, "&vert;\n");
+    let page = markdown::read(b"[a](https://e.org/&lowbar;)", |_| None).0.unwrap();
+    assert_eq!(&page.strings[page.runs[0].link.unwrap().range()], b"https://e.org/_");
+}
+
+#[test]
+fn raw_html_blocks_read_every_named_entity() {
+    let page = markdown::read(b"<p>a&vert;b &lbrace;x&rbrace; &sect; &eacute; &NotEqualTilde;</p>", |_| None).0.unwrap();
+    assert_eq!(String::from_utf8(page.text).unwrap(), "a|b {x} \u{a7} \u{e9} \u{2242}\u{338}");
+    let page = markdown::read(b"<p>&vert &nope; &amp &#0; end</p>", |_| None).0.unwrap();
+    assert_eq!(String::from_utf8(page.text).unwrap(), "&vert &nope; &amp &#0; end");
+}
+
+#[test]
+fn a_web_address_keeps_its_dollars() {
+    let cases: &[(&str, &[&str])] = &[
+        ("[a](b) $x$", &["x"]),
+        ("[a](b)($x$)", &["x"]),
+        ("f($x$)", &["x"]),
+        ("x=$y$", &["y"]),
+        ("/$x$", &["x"]),
+        ("$5 and $6", &[]),
+        ("costs $5 and ($x$)", &["5 and ("]),
+        ("$$x+y$$", &["x+y"]),
+        ("a $$x$$ b", &["x"]),
+        ("[a](https://e.org/) $x$", &["x"]),
+        ("[a](https://e.org/)($x$)", &["x"]),
+        ("[a](https://e.org/),f($x$)", &["x"]),
+        ("[a](https://e.org/):y=$x$", &["x"]),
+        ("([a](https://e.org/),$n$=$m$)", &["n", "m"]),
+        ("参见[论文](https://arxiv.org/abs/1706.03762)，其中f($x$)为函数", &["x"]),
+        ("参见[论文](https://arxiv.org/abs/1706.03762)，$a$/$b$为比例", &["a", "b"]),
+        ("来源https://e.org，其中x=$y$", &["y"]),
+        ("| https://e.org|($x$)|", &["x"]),
+        ("|[a](https://e.org)|($x$)|", &["x"]),
+        ("`https://e.org`($x$)", &["x"]),
+        ("<https://e.org>($x$)", &["x"]),
+        ("https://e.org ($x$)", &["x"]),
+        ("**[a](https://e.org)**: $a$/$b$", &["a", "b"]),
+        ("[a](https://e.org)—f($x$)", &["x"]),
+        ("[x](https://a.io/$v$) and ($y$)", &["y"]),
+        ("[a](https://en.wikipedia.org/wiki/A_(b))($x$)", &["x"]),
+        ("[$x$](https://e.org/) and $y$=$z$", &["x", "y", "z"]),
+        ("https://e.org/$$x$$", &[]),
+        ("[users](https://graph.microsoft.com/v1.0/users?$select=id&$top=5)", &[]),
+        ("[u](https://e.org/u?$select=id&$top=5)($x$)", &["x"]),
+        ("<https://e.org/odata?$filter=a&$top=2>", &[]),
+        ("see https://e.org/a_(b)?$x=1&$y=2 now", &[]),
+        ("[a]: https://e.org/?$x=1&$y=2", &[]),
+        ("[x](https://a.io/$v$/y)", &[]),
+        ("https://e.org/f(a)?$x=1&$y=2", &[]),
+        ("\"https://e.org\":($x$)", &["x"]),
+        ("[a](http://e.org)\\($x$\\)", &["$x$"]),
+        ("[a](https://e.org)$x$=$y$", &["x", "y"]),
+        ("$x$ [a](https://e.org), $y$, f($z$)", &["x", "y", "z"]),
+        ("[u](https://e.org/?ids[]=1&$select=a&$top=5)", &[]),
+        ("$$\nx+y\n$$", &["x+y"]),
+    ];
+    for &(text, formulas) in cases {
+        let prepared = markdown::prepare(text.as_bytes()).unwrap();
+        let found: Vec<_> = prepared.formulas.iter().map(|formula| String::from_utf8_lossy(&formula.latex)).collect();
+        assert_eq!(found, formulas, "{text}");
+        if formulas.is_empty() {
+            assert_eq!(String::from_utf8_lossy(&prepared.text), text);
+        }
+    }
+}
+
+#[test]
+fn a_formula_glued_to_a_bare_address_is_read() {
+    let cases: &[(&str, &[&str])] = &[
+        ("https://e.org/=$x$", &["x"]),
+        ("https://e.org/?$x$", &["x"]),
+        ("https://e.org/?a=1&$x$", &["x"]),
+        ("https://e.org/$x$", &["x"]),
+        ("**https://e.org/**=$x$", &["x"]),
+        ("https://e.org,$a$/$b$", &["a", "b"]),
+        ("see https://e.org/=$x + y$, then $z$", &["x + y", "z"]),
+        ("| https://e.org/=$x$|", &["x"]),
+        ("来源https://e.org/=$x$。", &["x"]),
+    ];
+    for &(text, formulas) in cases {
+        let prepared = markdown::prepare(text.as_bytes()).unwrap();
+        let found: Vec<_> = prepared.formulas.iter().map(|formula| String::from_utf8_lossy(&formula.latex)).collect();
+        assert_eq!(found, formulas, "{text}");
+    }
+}

@@ -1,6 +1,9 @@
+mod along;
+
 use super::budget::{Budget, Hold};
 use super::letters::{Baseline, Family};
 use super::look::Look;
+use super::paint::{Ink, Paint};
 use super::painter::{DEPTH, Painter, Part, Spot};
 use super::region::Rect;
 use super::unicode::{compose_pair, is_default_ignorable, is_mark};
@@ -312,12 +315,18 @@ struct LengthAdjust {
     scales: bool,
 }
 
+struct PathRun {
+    index: usize,
+    letters: Range<usize>,
+}
+
 pub(super) struct Line {
     letters: Vec<Letter>,
     looks: Vec<Look>,
     drops: Vec<f32>,
     fades: Vec<f32>,
     lengths: Vec<LengthAdjust>,
+    paths: Vec<PathRun>,
     is_after_space: bool,
     is_left_out: bool,
     filter_reach: f32,
@@ -333,12 +342,29 @@ impl Line {
             drops: Vec::new(),
             fades: Vec::new(),
             lengths: Vec::new(),
+            paths: Vec::new(),
             is_after_space: true,
             is_left_out: false,
             filter_reach: 0.0,
             bounds: None,
             _holds: Vec::new(),
         }
+    }
+
+    fn end_row(&mut self, rows: &mut Vec<usize>, force: bool) {
+        let start = rows.last().copied().unwrap_or(0);
+        if self.letters.len() > start
+            && self
+                .letters
+                .last()
+                .is_some_and(|letter| letter.scalar == ' ' && !self.looks[letter.look].letters.keeps_spaces)
+        {
+            self.letters.pop();
+        }
+        if force || self.letters.len() > start {
+            rows.push(self.letters.len());
+        }
+        self.is_after_space = true;
     }
 }
 
@@ -409,8 +435,11 @@ impl<'a> Painter<'a> {
         }
         self.fonts.note_text();
         let root = self.path[spot.depth - 1];
+        let is_html = self.kind(root) == Kind::ForeignObject;
         let mut line = Line::new();
-        self.gather_text(root, spot, &mut line);
+        let mut rows = Vec::new();
+        let html_room = if is_html { Some(self.hold_html(root)?) } else { None };
+        self.gather_text(root, spot, &mut line, is_html.then_some(&mut rows));
         if let Some(last) = line.letters.last()
             && last.scalar == ' '
             && !line.looks[last.look].letters.keeps_spaces
@@ -420,12 +449,54 @@ impl<'a> Painter<'a> {
         if line.letters.is_empty() || line.is_left_out {
             return None;
         }
+        if is_html {
+            rows.push(line.letters.len());
+            for &start in std::iter::once(&0).chain(&rows) {
+                if let Some(letter) = line.letters.get_mut(start) {
+                    letter.place[0] = 0.0;
+                }
+            }
+        }
+        for run in &line.paths {
+            let end = run.letters.end.min(line.letters.len());
+            let letters = &mut line.letters[run.letters.start.min(end)..end];
+            for letter in letters.iter_mut() {
+                letter.place[1] = f32::NAN;
+            }
+            if let Some(first) = letters.first_mut() {
+                if first.place[0].is_nan() {
+                    first.place[0] = 0.0;
+                }
+                first.place[1] = 0.0;
+            }
+        }
         self.shape_text(&mut line);
-        self.place_text(&mut line);
+        if is_html {
+            self.place_html(&mut line, &rows, spot);
+        }
+        self.place_text(&mut line, spot);
+        line._holds.extend(html_room);
         line.bounds.is_some().then_some(line)
     }
 
-    fn gather_text(&mut self, root: usize, spot: &Spot<'a>, line: &mut Line) {
+    fn hold_html(&mut self, root: usize) -> Option<Hold> {
+        let elements = self.tree.descendants(root);
+        if !self.canvas.budget.allows(elements.len()) {
+            return None;
+        }
+        let span_bytes = std::mem::size_of::<OpenSpan>() + std::mem::size_of::<Look>() + 64;
+        let needed = elements.fold(span_bytes, |bytes, node| {
+            let extra = if self.kind(node) == Kind::Characters {
+                self.tree.text_of(node).len().min(MOST_LETTERS) * std::mem::size_of::<Letter>()
+            } else {
+                span_bytes
+            };
+            bytes.saturating_add(extra)
+        });
+        self.canvas.budget.hold(needed.saturating_mul(2))
+    }
+
+    fn gather_text(&mut self, root: usize, spot: &Spot<'a>, line: &mut Line, mut rows: Option<&mut Vec<usize>>) {
         let mut open = Vec::new();
         let mut dashes = KeptDashMap::new();
         let root_look = (*spot.look).clone();
@@ -435,7 +506,16 @@ impl<'a> Painter<'a> {
         while let Some(outer) = open.last_mut() {
             if outer.next >= outer.children.len() || line.is_left_out {
                 let done = open.pop().expect("open span");
-                self.place_span(&done, spot, line);
+                if let Some(rows) = rows.as_deref_mut() {
+                    if matches!(self.kind(done.index), Kind::Div | Kind::Paragraph) && done.start < line.letters.len() {
+                        line.end_row(rows, false);
+                    }
+                } else {
+                    self.place_span(&done, spot, line);
+                    if self.kind(done.index) == Kind::TextPath && done.start < line.letters.len() {
+                        line.paths.push(PathRun { index: done.index, letters: done.start..line.letters.len() });
+                    }
+                }
                 if line.letters.len() == done.start && done.look + 1 == line.looks.len() {
                     line.looks.pop();
                     line.fades.pop();
@@ -450,10 +530,22 @@ impl<'a> Painter<'a> {
             let outer_rise = outer.rise;
             let outer_alignment = outer.alignment;
             let kind = self.kind(child);
+            let is_html = rows.is_some();
+            if is_html && outer.index == root && !self.tree.elements()[child].is_xhtml {
+                continue;
+            }
             if kind == Kind::Characters {
                 let text = self.tree.text_of(child);
                 self.add_text(text, outer_look, line);
-            } else if matches!(kind, Kind::Tspan | Kind::Anchor) {
+            } else if let Some(rows) = rows.as_deref_mut().filter(|_| kind == Kind::Break) {
+                line.end_row(rows, true);
+            } else if is_html && kind.is_html_span()
+                || !is_html
+                    && (matches!(kind, Kind::Tspan | Kind::Anchor)
+                        || kind == Kind::TextPath
+                            && outer.index == root
+                            && self.tree.link(child).is_some_and(|target| self.kind(target) == Kind::Path))
+            {
                 let budget = &mut self.canvas.budget;
                 let Some(declarations) = self.tree.declarations_below(spot.top, child, |cost| budget.allows(cost))
                 else {
@@ -462,6 +554,16 @@ impl<'a> Painter<'a> {
                 let mut look = line.looks[outer_look].clone();
                 look.read(self.tree, &declarations, spot.view);
                 if look.own.is_shown {
+                    if let Some(rows) = rows.as_deref_mut() {
+                        if matches!(kind, Kind::Div | Kind::Paragraph) {
+                            line.end_row(rows, false);
+                        }
+                        look.fill = Paint { ink: Ink::Current, server: None };
+                        look.stroke = None;
+                        look.letters.anchor = look.letters.align;
+                        look.letters.is_bold |= matches!(kind, Kind::Bold | Kind::Strong);
+                        look.letters.is_italic |= matches!(kind, Kind::Italic | Kind::Emphasis);
+                    }
                     let fade = line.fades[outer_look] * look.own.opacity;
                     let depth = spot.depth + open.len();
                     let parent_info = Some((outer_rise, outer_alignment));
@@ -484,6 +586,35 @@ impl<'a> Painter<'a> {
         }
         if !line.is_left_out && !line.letters.is_empty() {
             line._holds = dashes.into_values().filter_map(|(_, hold)| hold).collect();
+        }
+    }
+
+    fn place_html(&mut self, line: &mut Line, rows: &[usize], spot: &Spot<'a>) {
+        let mut start = 0;
+        let mut top = 0.0;
+        for &end in rows {
+            let letters = &mut line.letters[start..end];
+            start = end;
+            let Some(first) = letters.first() else {
+                top += (spot.look.font_size * 1.2).round();
+                continue;
+            };
+            let anchor = line.looks[first.look].letters.align;
+            let (mut above, mut below) = (0.0_f32, 0.0_f32);
+            for letter in letters.iter() {
+                let look = &line.looks[letter.look];
+                let size = look.font_size;
+                let Some(metrics) = self.fonts.first_metrics(style_of(look)) else { continue };
+                let height = look
+                    .letters
+                    .line_height
+                    .map_or((size * 1.2).round(), |(height, factor)| if factor { height * size } else { height });
+                let leading = (height - (metrics.ascent + metrics.descent) * size) / 2.0;
+                above = above.max(metrics.ascent * size + leading);
+                below = below.max(metrics.descent * size + leading);
+            }
+            letters[0].place = [spot.view[0] * anchor, top + above];
+            top += above + below;
         }
     }
 
@@ -661,6 +792,7 @@ impl<'a> Painter<'a> {
                 last = index;
             }
         }
+        let mut path_ends = line.paths.iter().map(|run| run.letters.end).peekable();
         for index in 0..line.letters.len() {
             let scalar = line.letters[index].scalar;
             let look_index = line.letters[index].look;
@@ -670,7 +802,9 @@ impl<'a> Painter<'a> {
                 let word = if matches!(scalar, ' ' | '\u{A0}') { letters_look.word_spacing } else { 0.0 };
                 line.letters[index].advance += letters_look.spacing + word;
             }
-            if index + 1 < line.letters.len()
+            let ends_path = path_ends.next_if_eq(&(index + 1)).is_some();
+            if !ends_path
+                && index + 1 < line.letters.len()
                 && let (Some(font), Some(glyph)) = (line.letters[index].font, line.letters[index].glyph)
             {
                 let next = &line.letters[index + 1];
@@ -708,7 +842,7 @@ impl<'a> Painter<'a> {
         }
     }
 
-    fn place_text(&mut self, line: &mut Line) {
+    fn place_text(&mut self, line: &mut Line, spot: &Spot<'a>) {
         let mut pen = [0.0_f32; 2];
         let mut start = 0;
         let mut low = f32::INFINITY;
@@ -728,7 +862,24 @@ impl<'a> Painter<'a> {
                 }
             };
         let count = line.letters.len();
-        for index in 0..count {
+        let mut paths = line.paths.iter().peekable();
+        for index in 0..=count {
+            if let Some(run) = paths.next_if(|run| run.letters.end.min(count) == index) {
+                anchor_run(&mut line.letters, &line.looks, &mut start, index, &mut low, &mut high);
+                let letters = &mut line.letters[run.letters.start.min(index)..index];
+                if !letters.is_empty() {
+                    if let Some(end) = self.follow_path(run.index, letters, &line.looks, &line.drops, spot) {
+                        pen = end;
+                    } else {
+                        for letter in letters {
+                            letter.font = None;
+                        }
+                    }
+                }
+            }
+            if index == count {
+                break;
+            }
             let place = line.letters[index].place;
             if !place[0].is_nan() || !place[1].is_nan() {
                 anchor_run(&mut line.letters, &line.looks, &mut start, index, &mut low, &mut high);
@@ -754,8 +905,15 @@ impl<'a> Painter<'a> {
     fn frame_text(&self, line: &mut Line) {
         let mut low = [f32::INFINITY; 2];
         let mut high = [f32::NEG_INFINITY; 2];
-        for letter in &mut line.letters {
-            letter.place[1] += line.drops[letter.look];
+        let mut paths = line.paths.iter().peekable();
+        for (index, letter) in line.letters.iter_mut().enumerate() {
+            if paths.peek().is_some_and(|run| run.letters.end == index) {
+                paths.next();
+            }
+            let follows_path = paths.peek().is_some_and(|run| run.letters.contains(&index));
+            if !follows_path {
+                letter.place[1] += line.drops[letter.look];
+            }
             let size = line.looks[letter.look].font_size;
             let Some(font) = letter.font else {
                 continue;
@@ -765,10 +923,22 @@ impl<'a> Painter<'a> {
                 continue;
             }
             let metrics = self.fonts.metrics(font);
-            for corner in [[0.0, -metrics.ascent * size], [letter.advance, metrics.descent * size]] {
-                let point = [letter.place[0] + corner[0], letter.place[1] + corner[1]];
+            let top = -metrics.ascent * size;
+            let bottom = metrics.descent * size;
+            let mut include = |x: f32, y: f32| {
+                let point = [letter.place[0] + x, letter.place[1] + y];
                 low = [smaller(low[0], point[0]), smaller(low[1], point[1])];
                 high = [larger(high[0], point[0]), larger(high[1], point[1])];
+            };
+            if follows_path {
+                let turn = Matrix::rotation(letter.turn);
+                for (x, y) in [(0.0, top), (0.0, bottom), (letter.advance, top), (letter.advance, bottom)] {
+                    let (x, y) = turn.point(x, y);
+                    include(x, y);
+                }
+            } else {
+                include(0.0, top);
+                include(letter.advance, bottom);
             }
         }
         if low[0] <= high[0] {
@@ -795,7 +965,9 @@ impl<'a> Painter<'a> {
         let line = self.build_line(spot)?;
         let bounds = line.bounds?;
         let grown = Rect::from(bounds).grown(f64::from(line.filter_reach));
+        let kept = line.looks.iter().filter(|look| look.own.keeps_stroke_width).map(look_reach).fold(0.0, f32::max);
         let around = Rect::around(grown.corners().map(|point| spot.matrix.point(point)));
+        let around = around.grown(self.kept_reach(f64::from(kept), &self.layer));
         let is_finite = (around.low[0] + around.high[0] + around.low[1] + around.high[1]).is_finite();
         Some(if is_finite { around } else { Rect::EVERYTHING })
     }
@@ -833,7 +1005,10 @@ impl<'a> Painter<'a> {
         let own = line.letters[*next].look;
         let look = &spot.look;
         let size = look.font_size;
-        let reach = 2.0 * size + 2.0 * look.width * look.miter_limit;
+        let stroke = 2.0 * look.width * look.miter_limit;
+        let stroke =
+            if look.own.keeps_stroke_width { self.kept_reach(f64::from(stroke), &spot.matrix) as f32 } else { stroke };
+        let reach = 2.0 * size + stroke;
         self.outline.restart(Memory::of(0));
         let mut count = 0;
         let mut run_hold = None;
